@@ -3,7 +3,8 @@
  *
  * After each circuit request through the proxy, the run UID (from the
  * `X-Circuit-Run-Uid` response header) is used to fetch the full run
- * record from the API and save it as a JSON file under `.quack/runs/`.
+ * record from the API and save it as a JSON file under the quack config
+ * home's `runs/` directory.
  * These files are committed to the repo (team-shared).
  *
  * @module
@@ -12,10 +13,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { Credentials, RunRecord, CircuitStateEntry } from "./types.js";
+import type { Credentials, RunRecord, RunCircuitInfo } from "./types.js";
 import { quackDir } from "./project.js";
 
-/** Path to `.quack/runs/` directory. */
+/** Path to the `runs/` directory in the quack config home. */
 export function runsDir(): string {
   return path.join(quackDir(), "runs");
 }
@@ -35,7 +36,7 @@ export function runFilePath(runUid: string): string {
 export async function fetchRunFromApi(
   runUid: string,
   credentials: Credentials,
-  stateCircuits: Record<string, CircuitStateEntry>,
+  circuits: Record<string, RunCircuitInfo>,
   callerUsername: string,
 ): Promise<RunRecord | null> {
   const base = credentials.api_base;
@@ -94,10 +95,10 @@ export async function fetchRunFromApi(
         }
       }
 
-      // Resolve circuit_name and owner_username from state.
-      const stateEntry = stateCircuits[circuitUid];
-      const circuitName = stateEntry?.circuit_name ?? circuitUid;
-      const ownerUsername = stateEntry?.owner_username ?? "";
+      // Resolve circuit_name and owner_username from the catalog.
+      const circuitInfo = circuits[circuitUid];
+      const circuitName = circuitInfo?.circuit_name ?? circuitUid;
+      const ownerUsername = circuitInfo?.owner_username ?? "";
 
       return {
         run_uid: runUid,
@@ -126,7 +127,7 @@ export async function fetchRunFromApi(
   return null;
 }
 
-/** Save a run record to `.quack/runs/cr-xxx.json`. */
+/** Save a run record to `runs/cr-xxx.json` in the quack config home. */
 export function saveRunRecord(record: RunRecord): void {
   const dir = runsDir();
   fs.mkdirSync(dir, { recursive: true });
@@ -139,7 +140,7 @@ export function saveRunRecord(record: RunRecord): void {
 /**
  * List all run records, sorted by `created_at` descending.
  *
- * Reads every `*.json` file in `.quack/runs/` and parses them.
+ * Reads every `*.json` file in the config home's `runs/` and parses them.
  * Returns an empty array if the directory doesn't exist.
  */
 export function listRunRecords(): RunRecord[] {

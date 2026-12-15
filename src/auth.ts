@@ -24,6 +24,38 @@ const CALLBACK_PORT = 8421;
 /** Redirect URI registered via DCR. */
 const REDIRECT_URI = `http://localhost:${CALLBACK_PORT}/callback`;
 
+/** How long `quack auth login` waits for the browser callback. */
+export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+
+/** The browser did not complete the OAuth flow before the timeout. */
+export class LoginTimeoutError extends Error {
+  readonly timeoutMs: number;
+
+  constructor(timeoutMs: number) {
+    super(`Login timed out after ${Math.round(timeoutMs / 1000)} seconds.`);
+    this.name = "LoginTimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/** The user cancelled the login (Ctrl+C / AbortSignal). */
+export class LoginCancelledError extends Error {
+  constructor() {
+    super("Login cancelled.");
+    this.name = "LoginCancelledError";
+  }
+}
+
+/** Options for {@link login}. */
+export interface LoginOptions {
+  /** Override the callback timeout (tests). Defaults to 5 minutes. */
+  timeoutMs?: number;
+  /** Abort the login, e.g. on Ctrl+C. */
+  signal?: AbortSignal;
+  /** Called with the authorize URL just before the browser is opened. */
+  onAuthorizeUrl?: (url: string, apiBase: string) => void;
+}
+
 /** Default ModelWorks API base (host root; all API routes are under `/api`). */
 const DEFAULT_API_BASE = "https://modelworks.ai";
 
@@ -243,12 +275,30 @@ export async function getValidAccessToken(): Promise<string | null> {
   return creds.access_token;
 }
 
+/**
+ * Return a valid access token, or exit with a friendly message.
+ *
+ * Shared gate for commands that call the API directly.
+ */
+export async function requireToken(): Promise<string> {
+  const token = await getValidAccessToken();
+  if (!token) {
+    if (loadCredentials()) {
+      console.error("Session expired. Run `quack auth login` again.");
+    } else {
+      console.error("Not logged in. Run `quack auth login` first.");
+    }
+    process.exit(1);
+  }
+  return token;
+}
+
 // ---------------------------------------------------------------------------
 // Browser open (cross-platform)
 // ---------------------------------------------------------------------------
 
 /** Open a URL in the user's default browser. Best-effort, never throws. */
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const cmd =
     process.platform === "darwin"
       ? "open"
@@ -267,6 +317,7 @@ function openBrowser(url: string): void {
 /** Result of a successful login. */
 export interface LoginResult {
   user_uid: string;
+  username: string;
   role: string;
 }
 
@@ -281,7 +332,10 @@ export interface LoginResult {
  * 6. Exchange the code for tokens at the token endpoint.
  * 7. Persist credentials.
  */
-export async function login(apiBaseOverride?: string): Promise<LoginResult> {
+export async function login(
+  apiBaseOverride?: string,
+  options: LoginOptions = {},
+): Promise<LoginResult> {
   // Determine API base (override > env > default).
   const storedCreds = loadCredentials();
   const apiBase =
@@ -296,7 +350,10 @@ export async function login(apiBaseOverride?: string): Promise<LoginResult> {
   // Start the local callback server. Returns a promise that resolves
   // when the OAuth redirect arrives — do NOT await before opening the
   // browser, or the browser will never open.
-  const codePromise = waitForCallback(state);
+  const codePromise = waitForCallback(state, {
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
 
   // Build the authorize URL and open it in the browser.
   const authorizeUrl = new URL(`${apiBase}/api/oauth/authorize`);
@@ -308,11 +365,12 @@ export async function login(apiBaseOverride?: string): Promise<LoginResult> {
   authorizeUrl.searchParams.set("state", state);
   authorizeUrl.searchParams.set("scope", "default");
 
-  console.log(`Opening browser to:\n  ${authorizeUrl.toString()}`);
+  options.onAuthorizeUrl?.(authorizeUrl.toString(), apiBase);
   openBrowser(authorizeUrl.toString());
 
   // Now wait for the callback to arrive.
   const { code } = await codePromise;
+  if (options.signal?.aborted) throw new LoginCancelledError();
 
   // Exchange the authorization code for tokens.
   const form = new URLSearchParams({
@@ -323,11 +381,15 @@ export async function login(apiBaseOverride?: string): Promise<LoginResult> {
     code_verifier: verifier,
   });
 
-  const tokenRes = await fetch(`${apiBase}/api/oauth/token`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: form.toString(),
-  });
+  const tokenRes = await fetchWithSignal(
+    `${apiBase}/api/oauth/token`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    },
+    options.signal,
+  );
 
   if (!tokenRes.ok) {
     const text = await tokenRes.text().catch(() => "");
@@ -347,14 +409,22 @@ export async function login(apiBaseOverride?: string): Promise<LoginResult> {
 
   // The token response has `token_uid` (the `ut-` UID) but NOT the
   // user's `usr-` UID. Fetch it from `/users/token`.
-  const userRes = await fetch(`${apiBase}/api/users/token`, {
-    headers: { authorization: `Bearer ${tokenBody.access_token}` },
-  });
+  const userRes = await fetchWithSignal(
+    `${apiBase}/api/users/token`,
+    {
+      headers: { authorization: `Bearer ${tokenBody.access_token}` },
+    },
+    options.signal,
+  );
   let user_uid = "";
+  let username = "";
   if (userRes.ok) {
     const userBody = await userRes.json();
-    const payload = (userBody as { payload?: { uid?: string } }).payload ?? userBody;
+    const payload =
+      (userBody as { payload?: { uid?: string; username?: string } }).payload ??
+      userBody;
     user_uid = (payload as { uid?: string }).uid ?? "";
+    username = (payload as { username?: string }).username ?? "";
   }
   if (!user_uid) {
     throw new Error("Could not determine user UID after login.");
@@ -370,16 +440,46 @@ export async function login(apiBaseOverride?: string): Promise<LoginResult> {
   };
   saveCredentials(creds);
 
-  return { user_uid, role: tokenBody.role };
+  return { user_uid, username: username || user_uid, role: tokenBody.role };
+}
+
+/** Fetch with an optional abort signal, normalizing cancellation. */
+async function fetchWithSignal(
+  url: string,
+  init: RequestInit,
+  signal?: AbortSignal,
+): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal });
+  } catch (err) {
+    if (signal?.aborted) throw new LoginCancelledError();
+    throw err;
+  }
+}
+
+export interface WaitForCallbackOptions {
+  /** Defaults to {@link DEFAULT_LOGIN_TIMEOUT_MS}. */
+  timeoutMs?: number;
+  /** Abort the wait (Ctrl+C). */
+  signal?: AbortSignal;
 }
 
 /**
  * Start a local callback server and resolve with the authorization `code`.
  *
- * Rejects if the `state` mismatched or if no callback arrives within 5 minutes.
+ * Rejects on OAuth error, state mismatch, timeout, or abort. All paths
+ * settle exactly once and close the server.
  */
-function waitForCallback(expectedState: string): Promise<{ code: string }> {
+export function waitForCallback(
+  expectedState: string,
+  options: WaitForCallbackOptions = {},
+): Promise<{ code: string }> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LOGIN_TIMEOUT_MS;
+
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? "/", `http://localhost:${CALLBACK_PORT}`);
       if (url.pathname !== "/callback") {
@@ -395,18 +495,14 @@ function waitForCallback(expectedState: string): Promise<{ code: string }> {
       if (error) {
         res.writeHead(400, { "content-type": "text/html" });
         res.end(`<h1>Login failed</h1><p>${error}</p>`);
-        clearTimeout(timer);
-        server.close();
-        reject(new Error(`OAuth error: ${error}`));
+        fail(new Error(`OAuth error: ${error}`));
         return;
       }
 
       if (!code || state !== expectedState) {
         res.writeHead(400, { "content-type": "text/html" });
         res.end("<h1>Login failed</h1><p>Missing or mismatched state.</p>");
-        clearTimeout(timer);
-        server.close();
-        reject(new Error("OAuth callback: missing code or state mismatch"));
+        fail(new Error("OAuth callback: missing code or state mismatch"));
         return;
       }
 
@@ -414,25 +510,56 @@ function waitForCallback(expectedState: string): Promise<{ code: string }> {
       res.end(
         "<h1>Logged in to quack</h1><p>You can close this tab and return to your terminal.</p>",
       );
-      clearTimeout(timer);
-      server.close();
+      succeed(code);
+    });
+
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
+      // Close even if the `listening` event hasn't fired yet — an abort
+      // can arrive while listen() is still in flight.
+      try {
+        server.close();
+      } catch {
+        // Server was never started; nothing to close.
+      }
+    };
+
+    const succeed = (code: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve({ code });
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onAbort = () => fail(new LoginCancelledError());
+
+    timer = setTimeout(() => {
+      fail(new LoginTimeoutError(timeoutMs));
+    }, timeoutMs);
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    server.on("error", (err) => {
+      fail(new Error(`Callback server failed: ${err.message}`));
     });
 
     server.listen(CALLBACK_PORT, "127.0.0.1", () => {
       // Server is ready; the login() caller opens the browser next.
     });
-
-    server.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`Callback server failed: ${err.message}`));
-    });
-
-    // Timeout after 5 minutes.
-    const timer = setTimeout(() => {
-      server.close();
-      reject(new Error("Login timed out after 5 minutes"));
-    }, 5 * 60 * 1000);
   });
 }
 

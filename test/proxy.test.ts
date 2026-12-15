@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 
+import { createInputOptimizer } from "../src/optimizer.js";
 import { startProxy } from "../src/proxy.js";
 
 /** Start a mock upstream server that records requests. */
@@ -110,6 +111,84 @@ test("proxy: forwards POST body", async () => {
         headers: { "content-type": "application/json" },
       });
       assert.equal(receivedBody, '{"message":"hello"}');
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: strips max_tokens from circuit adaptor query requests", async () => {
+  let receivedBody = "";
+  const upstream = await startUpstream((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      receivedBody = data;
+      res.end("ok");
+    });
+  });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+    });
+
+    try {
+      await fetch(
+        `http://localhost:${proxy.port}/api/circuit-adaptors/ca-test/query/chat/completions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            model: "c-test",
+            messages: [{ role: "user", content: "hi" }],
+            stream: true,
+            max_tokens: 100,
+          }),
+          headers: { "content-type": "application/json" },
+        },
+      );
+      const parsed = JSON.parse(receivedBody);
+      assert.equal("max_tokens" in parsed, false, "max_tokens should be stripped");
+      assert.equal(parsed.model, "c-test");
+      assert.equal(parsed.stream, true);
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: does not strip max_tokens from non-adaptor requests", async () => {
+  let receivedBody = "";
+  const upstream = await startUpstream((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      receivedBody = data;
+      res.end("ok");
+    });
+  });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+    });
+
+    try {
+      await fetch(`http://localhost:${proxy.port}/api/test`, {
+        method: "POST",
+        body: JSON.stringify({ max_tokens: 100, message: "hi" }),
+        headers: { "content-type": "application/json" },
+      });
+      const parsed = JSON.parse(receivedBody);
+      assert.equal(parsed.max_tokens, 100, "max_tokens should NOT be stripped");
     } finally {
       proxy.close();
     }
@@ -274,6 +353,353 @@ test("proxy: onLog callback receives method, path, status", async () => {
       assert.equal(logs[0].method, "GET");
       assert.equal(logs[0].path, "/api/test");
       assert.equal(logs[0].status, 200);
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Model routing
+// ---------------------------------------------------------------------------
+
+test("proxy: routes a family model to the first healthy target", async () => {
+  const seen: string[] = [];
+  const upstream = await startUpstream((req, res) => {
+    seen.push(req.url ?? "");
+    if (req.url?.includes("ca-bad")) {
+      res.statusCode = 500;
+      res.end("nope");
+      return;
+    }
+    res.setHeader("content-type", "text/event-stream");
+    res.end("data: ok\n\n");
+  });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      router: {
+        resolve: async () => ({
+          model: "family",
+          targets: [
+            {
+              circuit_uid: "c-bad",
+              version_uid: "cv-bad",
+              adaptor_uid: "ca-bad",
+              model_id: "family/alice/bad",
+            },
+            {
+              circuit_uid: "c-good",
+              version_uid: "cv-good",
+              adaptor_uid: "ca-good",
+              model_id: "family/alice/good",
+            },
+          ],
+        }),
+      },
+    });
+
+    try {
+      const res = await fetch(
+        `http://localhost:${proxy.port}/router/query/chat/completions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            model: "family",
+            messages: [{ role: "user", content: "hi" }],
+            max_tokens: 100,
+          }),
+          headers: { "content-type": "application/json" },
+        },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), "data: ok\n\n");
+      assert.deepEqual(seen, [
+        "/api/circuit-adaptors/ca-bad/query/chat/completions",
+        "/api/circuit-adaptors/ca-good/query/chat/completions",
+      ]);
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: fails over when the first target streams an error payload", async () => {
+  const seen: string[] = [];
+  const upstream = await startUpstream((req, res) => {
+    seen.push(req.url ?? "");
+    res.setHeader("content-type", "text/event-stream");
+    if (req.url?.includes("ca-bad")) {
+      res.end('data: {"type":"circuit_execution_error"}\n\n');
+      return;
+    }
+    res.end("data: ok\n\n");
+  });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      router: {
+        resolve: async () => ({
+          model: "family",
+          targets: [
+            {
+              circuit_uid: "c-bad",
+              version_uid: "cv-bad",
+              adaptor_uid: "ca-bad",
+              model_id: "family/alice/bad",
+            },
+            {
+              circuit_uid: "c-good",
+              version_uid: "cv-good",
+              adaptor_uid: "ca-good",
+              model_id: "family/alice/good",
+            },
+          ],
+        }),
+      },
+    });
+
+    try {
+      const res = await fetch(
+        `http://localhost:${proxy.port}/router/query/chat/completions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            model: "family",
+            messages: [{ role: "user", content: "hi" }],
+          }),
+          headers: { "content-type": "application/json" },
+        },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(await res.text(), "data: ok\n\n");
+      assert.equal(seen.length, 2);
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: returns 400 for an unknown model", async () => {
+  const upstream = await startUpstream((_req, res) => res.end("ok"));
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      router: { resolve: async () => null },
+    });
+    try {
+      const res = await fetch(
+        `http://localhost:${proxy.port}/router/query/chat/completions`,
+        {
+          method: "POST",
+          body: JSON.stringify({ model: "nope", messages: [] }),
+          headers: { "content-type": "application/json" },
+        },
+      );
+      assert.equal(res.status, 400);
+      const body = await res.json();
+      assert.equal(body.error, "unknown_model");
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: applies the input optimizer to adaptor query bodies", async () => {
+  let receivedBody = "";
+  const upstream = await startUpstream((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      receivedBody = data;
+      res.end("ok");
+    });
+  });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      optimizer: {
+        name: "test-optimizer",
+        optimize: async (body) => {
+          const parsed = JSON.parse(body.toString("utf8")) as {
+            max_tokens?: number;
+          };
+          assert.equal(
+            parsed.max_tokens,
+            undefined,
+            "optimizer should see the token-limit-stripped body",
+          );
+          return {
+            body: Buffer.from('{"optimized":true}', "utf8"),
+            inputTokensBefore: 100,
+            inputTokensAfter: 40,
+            frozenInputTokens: 0,
+            appliedStages: ["test"],
+            changed: true,
+          };
+        },
+      },
+    });
+
+    try {
+      await fetch(
+        `http://localhost:${proxy.port}/api/circuit-adaptors/ca-test/query/chat/completions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            model: "m",
+            messages: [{ role: "user", content: "hi" }],
+            max_tokens: 100,
+          }),
+          headers: { "content-type": "application/json" },
+        },
+      );
+      assert.equal(receivedBody, '{"optimized":true}');
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: forwards the original body if the optimizer throws", async () => {
+  let receivedBody = "";
+  const upstream = await startUpstream((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      receivedBody = data;
+      res.end("ok");
+    });
+  });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      optimizer: {
+        name: "broken",
+        optimize: async () => {
+          throw new Error("boom");
+        },
+      },
+    });
+
+    try {
+      await fetch(
+        `http://localhost:${proxy.port}/api/circuit-adaptors/ca-test/query/chat/completions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            model: "m",
+            messages: [{ role: "user", content: "hi" }],
+            max_tokens: 100,
+          }),
+          headers: { "content-type": "application/json" },
+        },
+      );
+      const parsed = JSON.parse(receivedBody) as {
+        max_tokens?: number;
+        messages?: unknown[];
+      };
+      assert.equal(parsed.max_tokens, undefined);
+      assert.equal(parsed.messages?.length, 1);
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+test("proxy: sends an adaptor query through llmtrim before the mocked endpoint", async () => {
+  let receivedBody = "";
+  const upstream = await startUpstream((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      receivedBody = data;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    id: i,
+    name: `user_${i}`,
+    email: `user${i}@example.com`,
+    status: "ok",
+  }));
+  const originalBody = JSON.stringify({
+    model: "m",
+    messages: [
+      { role: "user", content: "Analyze these users." },
+      {
+        role: "tool",
+        tool_call_id: "call_1",
+        content: JSON.stringify(rows),
+      },
+    ],
+  });
+
+  try {
+    const optimizer = createInputOptimizer("llmtrim");
+    assert.ok(optimizer);
+
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      optimizer,
+    });
+
+    try {
+      const res = await fetch(
+        `http://localhost:${proxy.port}/api/circuit-adaptors/ca-test/query/chat/completions`,
+        {
+          method: "POST",
+          body: originalBody,
+          headers: { "content-type": "application/json" },
+        },
+      );
+      assert.equal(res.status, 200);
+
+      assert.notEqual(receivedBody, "");
+      assert.ok(
+        Buffer.byteLength(receivedBody, "utf8") <
+          Buffer.byteLength(originalBody, "utf8"),
+        "mocked endpoint should receive a smaller body after llmtrim",
+      );
+      assert.ok(
+        receivedBody.includes("TOON"),
+        "mocked endpoint should see llmtrim's TOON-compressed payload",
+      );
+      assert.equal(
+        receivedBody.includes("Be concise: no preamble"),
+        false,
+        "input optimizer must not inject output shaping",
+      );
     } finally {
       proxy.close();
     }

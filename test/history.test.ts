@@ -1,7 +1,6 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 
 import {
   saveRunRecord,
@@ -11,9 +10,8 @@ import {
   runsDir,
   runFilePath,
 } from "../src/history.js";
-import type { RunRecord, Credentials, CircuitStateEntry } from "../src/types.js";
-import { initProject } from "../src/project.js";
-import { withTempDir } from "./helpers.js";
+import type { RunRecord, Credentials, RunCircuitInfo } from "../src/types.js";
+import { withTempConfigHome } from "./helpers.js";
 
 function makeRunRecord(overrides: Partial<RunRecord> = {}): RunRecord {
   return {
@@ -43,16 +41,10 @@ const testCreds: Credentials = {
   api_base: "http://localhost:8080",
 };
 
-const testStateCircuits: Record<string, CircuitStateEntry> = {
+const testCircuits: Record<string, RunCircuitInfo> = {
   "c-test": {
-    circuit_uid: "c-test",
-    version_uid: "cv-test",
     circuit_name: "test-circuit",
     owner_username: "alice",
-    adapters: ["OPEN_AI_SSE"],
-    sse_adaptor_uid: "ca-sse",
-    adaptor_uids: { OPEN_AI_SSE: "ca-sse" },
-    resolved_at: "2026-10-21T00:00:00Z",
   },
 };
 
@@ -60,10 +52,9 @@ const testStateCircuits: Record<string, CircuitStateEntry> = {
 // saveRunRecord / getRunRecord / listRunRecords
 // ---------------------------------------------------------------------------
 
-test("saveRunRecord: writes a JSON file to .quack/runs/", () => {
-  const { cleanup } = withTempDir();
+test("saveRunRecord: writes a JSON file to runs/ in the config home", () => {
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
     const record = makeRunRecord();
     saveRunRecord(record);
     const file = runFilePath("cr-test123");
@@ -78,9 +69,8 @@ test("saveRunRecord: writes a JSON file to .quack/runs/", () => {
 });
 
 test("getRunRecord: returns the record if it exists", () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
     const record = makeRunRecord();
     saveRunRecord(record);
     const fetched = getRunRecord("cr-test123");
@@ -91,9 +81,8 @@ test("getRunRecord: returns the record if it exists", () => {
 });
 
 test("getRunRecord: returns null if not found", () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
     assert.equal(getRunRecord("cr-nonexistent"), null);
   } finally {
     cleanup();
@@ -101,9 +90,8 @@ test("getRunRecord: returns null if not found", () => {
 });
 
 test("listRunRecords: returns all records sorted by created_at desc", () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
     saveRunRecord(makeRunRecord({ run_uid: "cr-1", created_at: "2026-10-20T00:00:00Z" }));
     saveRunRecord(makeRunRecord({ run_uid: "cr-2", created_at: "2026-10-21T00:00:00Z" }));
     saveRunRecord(makeRunRecord({ run_uid: "cr-3", created_at: "2026-10-19T00:00:00Z" }));
@@ -120,11 +108,8 @@ test("listRunRecords: returns all records sorted by created_at desc", () => {
 });
 
 test("listRunRecords: returns empty array if runs/ doesn't exist", () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
-    // Remove the runs/ directory.
-    fs.rmSync(runsDir(), { recursive: true });
     assert.deepEqual(listRunRecords(), []);
   } finally {
     cleanup();
@@ -132,10 +117,8 @@ test("listRunRecords: returns empty array if runs/ doesn't exist", () => {
 });
 
 test("saveRunRecord: creates runs/ directory if missing", () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
-    fs.rmSync(runsDir(), { recursive: true });
     assert.ok(!fs.existsSync(runsDir()));
     saveRunRecord(makeRunRecord());
     assert.ok(fs.existsSync(runsDir()));
@@ -150,10 +133,8 @@ test("saveRunRecord: creates runs/ directory if missing", () => {
 // ---------------------------------------------------------------------------
 
 test("fetchRunFromApi: fetches and maps a completed run", async () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
-
     const mockRun = {
       uid: "cr-abc",
       circuit_uid: "c-test",
@@ -191,7 +172,7 @@ test("fetchRunFromApi: fetches and maps a completed run", async () => {
       const record = await fetchRunFromApi(
         "cr-abc",
         testCreds,
-        testStateCircuits,
+        testCircuits,
         "alice",
       );
       assert.ok(record);
@@ -213,10 +194,8 @@ test("fetchRunFromApi: fetches and maps a completed run", async () => {
 });
 
 test("fetchRunFromApi: retries when run is not terminal", async () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
-
     let callCount = 0;
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => {
@@ -242,7 +221,7 @@ test("fetchRunFromApi: retries when run is not terminal", async () => {
       const record = await fetchRunFromApi(
         "cr-abc",
         testCreds,
-        testStateCircuits,
+        testCircuits,
         "alice",
       );
       assert.ok(record);
@@ -257,10 +236,8 @@ test("fetchRunFromApi: retries when run is not terminal", async () => {
 });
 
 test("fetchRunFromApi: returns null on API error", async () => {
-  const { cleanup } = withTempDir();
+  const { cleanup } = withTempConfigHome();
   try {
-    initProject();
-
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => {
       return new Response("Not Found", { status: 404 });
@@ -270,7 +247,7 @@ test("fetchRunFromApi: returns null on API error", async () => {
       const record = await fetchRunFromApi(
         "cr-abc",
         testCreds,
-        testStateCircuits,
+        testCircuits,
         "alice",
       );
       assert.equal(record, null);

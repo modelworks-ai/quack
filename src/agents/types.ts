@@ -1,15 +1,10 @@
 /**
  * Agent plugin interface.
  *
- * An agent is a tool that quack can launch with ModelWorks circuits
- * wired in (e.g. OpenCode, Cursor, Claude Code). Agents are built into
- * quack — no external installation. New agents appear automatically
- * when quack is updated.
- *
  * @module
  */
 
-import type { QuackConfig, QuackState } from "../types.js";
+import type { Catalog, QuackConfig } from "../types.js";
 
 /** Options passed to {@link Agent.buildConfig} and {@link Agent.launch}. */
 export interface AgentContext {
@@ -19,9 +14,9 @@ export interface AgentContext {
   apiBase: string;
   /** Returns the current (possibly-refreshed) access token. */
   getAccessToken: () => string;
-  /** The project's cached state (circuits, adaptors, versions). */
-  state: QuackState;
-  /** The project's committable config (default_agent, default_circuit, circuits). */
+  /** The resolved model catalog (bundled manifest + API metadata). */
+  catalog: Catalog;
+  /** The project's committable config (default_agent, default_circuit). */
   config: QuackConfig;
 }
 
@@ -31,7 +26,7 @@ export interface LaunchOptions {
   args: string[];
   /** If true, log proxy requests to stderr. */
   verbose: boolean;
-  /** If true, log full proxy request/response details to .quack/debug.log. */
+  /** If true, log full proxy request/response details to ~/.config/quack/debug.log. */
   debug: boolean;
   /** If true, print the config and exit without launching. */
   print: boolean;
@@ -47,23 +42,21 @@ export interface LaunchResult {
 export interface Agent {
   /** Short name used as the `quack <name>` command (e.g. `"opencode"`). */
   name: string;
-  /** One-line description shown in `quack agents list`. */
+  /** One-line description shown in `quack agent list`. */
   description: string;
   /** The binary name to look for on PATH (e.g. `"opencode"`). */
   binary: string;
   /** Install hint lines shown when the binary is missing. */
   installHints: string[];
-
   /**
-   * Build the tool-specific config/env from the project state.
-   * Returns env vars to inject when spawning the agent.
+   * Optional custom availability check for apps that aren't a single
+   * binary on PATH (e.g. OpenCode Desktop).
    */
+  isAvailable?(): boolean;
+
+  /** Build the tool-specific config/env from the catalog. */
   buildConfig(ctx: AgentContext): Record<string, string>;
 
-  /**
-   * Start the proxy (already started by the caller), build the config,
-   * and spawn the agent. On `--print`, print the config and return
-   * without spawning.
-   */
+  /** Start the proxy, build the config, and spawn the agent. */
   launch(ctx: AgentContext, opts: LaunchOptions): Promise<LaunchResult>;
 }

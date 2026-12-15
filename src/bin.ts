@@ -6,27 +6,61 @@
  */
 
 import { Command } from "commander";
+import ora, { type Ora } from "ora";
 
-import { getApiBase, loadCredentials, login, logout } from "./auth.js";
-import { addCircuit, ensureState, refreshCircuits, removeCircuit } from "./circuit.js";
 import {
-  listAgents,
-  getAgent,
-  isAgentAvailable,
-  listAvailableAgents,
-  resolveAgent,
-  isInteractive,
-} from "./agents/registry.js";
+  DEFAULT_LOGIN_TIMEOUT_MS,
+  LoginCancelledError,
+  LoginTimeoutError,
+  getApiBase,
+  loadCredentials,
+  login,
+  logout,
+  requireToken,
+} from "./auth.js";
+import { log } from "./log.js";
 import {
+  familyFastestLatency,
+  familyFastestSpeed,
+  familyPriceFloor,
+  familyZdrStatus,
+  formatCircuitDescription,
+  formatCreditsPerMillion,
+  formatLatency,
+  formatSpeed,
+  loadCatalog,
+} from "./catalog.js";
+import { listRunRecords, getRunRecord } from "./history.js";
+import { loadManifest, searchManifest } from "./manifest.js";
+import {
+  ensureProject,
   initProject,
-  isQuackProject,
-  requireQuackProject,
   readConfig,
   readState,
   writeConfig,
   writeState,
 } from "./project.js";
-import { listRunRecords, getRunRecord } from "./history.js";
+import { runOnboarding } from "./onboarding.js";
+import {
+  buildModelCandidates,
+  fuzzySelect,
+  resolveModelQuery,
+  type ModelCandidate,
+} from "./ui/picker.js";
+import { withSpinner } from "./spinner.js";
+import { printBanner, printStepDone } from "./ui/banner.js";
+import { printTable, stripAnsi, type TableColumn } from "./ui/table.js";
+import { confirm } from "./ui/confirm.js";
+import { registerWalletCommand, walletCheckStep } from "./wallet.js";
+import {
+  getAgent,
+  isAgentAvailable,
+  isInteractive,
+  listAgents,
+  listAvailableAgents,
+  resolveAgent,
+} from "./agents/registry.js";
+import type { Catalog, CatalogFamily } from "./types.js";
 
 import buildInfo from "./build-info.json" with { type: "json" };
 const VERSION = buildInfo.version;
@@ -38,126 +72,6 @@ const RED = "\x1b[31m";
 const YELLOW = "\x1b[33m";
 const DIM = "\x1b[2m";
 const RESET = "\x1b[0m";
-
-/** Strip ANSI escape codes to measure the visible text length. */
-function stripAnsi(s: string): string {
-  // eslint-disable-next-line no-control-regex
-  return s.replace(/\x1b\[[0-9;]*m/g, "");
-}
-
-// ---------------------------------------------------------------------------
-// Table printing helper — dynamic column widths based on terminal width
-// ---------------------------------------------------------------------------
-
-export interface TableColumn {
-  /** Column header text. */
-  header: string;
-  /** Cell values, one per row. */
-  values: string[];
-  /**
-   * Can this column be truncated with `…` when the terminal is too narrow?
-   * Defaults to `false` — only columns marked `true` are shrunk.
-   * Typically used for long UID columns.
-   */
-  truncatable?: boolean;
-  /**
-   * Minimum visible width when truncating (default 10).
-   * Truncated values get `…` appended, so this includes the ellipsis.
-   */
-  minWidth?: number;
-}
-
-/**
- * Print a formatted table with dynamic column widths that fit the terminal.
- *
- * Natural widths are computed from header + values (measuring visible
- * text, ignoring ANSI codes). If the total fits in the terminal, natural
- * widths are used (no truncation). If it overflows, truncatable columns
- * are shrunk (with `…`) until it fits; non-truncatable columns keep their
- * natural width.
- *
- * When `process.stdout` is not a TTY (piped), defaults to 80 columns.
- */
-export function printTable(columns: TableColumn[]): void {
-  const termWidth = process.stdout.columns ?? 80;
-  const gap = 2; // spaces between columns
-  const numCols = columns.length;
-  const totalGap = (numCols - 1) * gap;
-
-  // Natural width per column: max(header, longest value), measured without ANSI.
-  const naturalWidths = columns.map((col) => {
-    const valMax = col.values.length > 0
-      ? Math.max(...col.values.map((v) => stripAnsi(v).length))
-      : 0;
-    return Math.max(col.header.length, valMax);
-  });
-
-  const totalNatural = naturalWidths.reduce((a, b) => a + b, 0) + totalGap;
-
-  let widths = [...naturalWidths];
-
-  if (totalNatural > termWidth) {
-    // Shrink truncatable columns first, starting from the last truncatable
-    // column (rightmost — typically the less-important UIDs).
-    let deficit = totalNatural - termWidth;
-    const truncatableIndices = columns
-      .map((c, i) => (c.truncatable ? i : -1))
-      .filter((i) => i >= 0)
-      .reverse(); // shrink rightmost truncatable first
-
-    for (const idx of truncatableIndices) {
-      if (deficit <= 0) break;
-      const minW = columns[idx].minWidth ?? 10;
-      const available = widths[idx] - minW;
-      if (available > 0) {
-        const shrink = Math.min(available, deficit);
-        widths[idx] -= shrink;
-        deficit -= shrink;
-      }
-    }
-  }
-
-  /** Truncate a string to `maxLen` visible chars, appending `…`. */
-  const truncate = (s: string, maxLen: number): string => {
-    const plain = stripAnsi(s);
-    if (plain.length <= maxLen) return s;
-    // Preserve ANSI if present — truncate the visible text only.
-    const cut = maxLen - 1; // leave room for …
-    // For simplicity: strip ANSI, truncate, don't re-apply (UIDs have no color).
-    return plain.slice(0, cut) + "…";
-  };
-
-  // Build header row.
-  const headerRow = columns
-    .map((col, i) => {
-      const w = widths[i];
-      return stripAnsi(col.header).length > w
-        ? truncate(col.header, w).padEnd(w)
-        : col.header.padEnd(w);
-    })
-    .join("  ");
-
-  const separator = widths.map((w) => "─".repeat(w)).join("  ");
-
-  console.log(headerRow);
-  console.log(separator);
-
-  // Data rows.
-  const numRows = Math.max(...columns.map((c) => c.values.length));
-  for (let row = 0; row < numRows; row++) {
-    const cells = columns.map((col, i) => {
-      const w = widths[i];
-      const val = col.values[row] ?? "";
-      const plainLen = stripAnsi(val).length;
-      if (plainLen > w) {
-        return truncate(val, w).padEnd(w);
-      }
-      // Preserve ANSI — pad based on visible length.
-      return val + " ".repeat(w - plainLen);
-    });
-    console.log(cells.join("  "));
-  }
-}
 
 /** Resolve the effective API base from env or stored credentials. */
 function effectiveApiBase(): string {
@@ -176,260 +90,465 @@ function requireAuth(): void {
 // init
 // ---------------------------------------------------------------------------
 
+/**
+ * `quack init` — the setup wizard. One command, three steps:
+ *   1. Log in to ModelWorks (skipped when already logged in).
+ *   2. Pick a default model.
+ *   3. Set the default agent (opencode-only for now).
+ *
+ * Steps already completed (tracked in state.json) are skipped unless
+ * `--force` is given, so re-running `quack init` is always safe.
+ */
 async function cmdInit(opts: { force?: boolean }): Promise<void> {
-  initProject(opts.force ?? false);
-}
+  const force = opts.force ?? false;
 
-// ---------------------------------------------------------------------------
-// circuit commands
-// ---------------------------------------------------------------------------
-
-async function cmdCircuitList(opts: { long?: boolean }): Promise<void> {
-  if (!isQuackProject()) {
-    console.error("Not a quack project. Run `quack init` first.");
-    process.exit(1);
-  }
-  const long = opts.long ?? false;
-  const config = readConfig();
-  const state = readState();
-
-  if (config.circuits.length === 0) {
-    console.log("No circuits. Run `quack circuit add <circuit-url>` to add one.");
+  // Non-interactive shells can't run the wizard — leave the config home
+  // in place and point at the commands that finish the job.
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+    initProject(force);
+    if (!loadCredentials()) {
+      console.log("Next: `quack auth login` to connect your ModelWorks account.");
+    } else {
+      console.log(
+        "Config ready. Run `quack init` in an interactive terminal to pick your defaults.",
+      );
+    }
     return;
   }
 
-  // Warn if default_circuit is stale (not in the circuits array).
-  if (config.default_circuit) {
-    const inConfig = config.circuits.some(
-      (c) => c.circuit_uid === config.default_circuit,
+  printBanner(VERSION);
+  initProject(force);
+  console.log();
+
+  // Nothing left to do? Show the summary instead of re-running steps.
+  // (Requires credentials too: an onboarded-but-logged-out user still
+  // gets the login step below.)
+  const state = readState();
+  if (!force && state.onboarded_model && state.onboarded_agent && loadCredentials()) {
+    const config = readConfig();
+    const model = config.default_circuit ?? "Auto Route";
+    printStepDone("Log in to ModelWorks", "already connected");
+    printStepDone(`Pick a default model — ${model}`);
+    printStepDone(`Set the default agent — ${config.default_agent ?? "(none)"}`);
+    await walletCheckStep();
+    console.log();
+    console.log(
+      `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
+        "\n" +
+        "Run `quack init --force` to change your defaults.",
     );
-    if (!inConfig) {
-      const firstCircuit = config.circuits[0];
-      console.error(
-        `⚠ default_circuit '${config.default_circuit}' not found in circuits — using ${firstCircuit.name} as default`,
+    return;
+  }
+
+  // Step 1: log in to ModelWorks.
+  if (loadCredentials()) {
+    printStepDone("Log in to ModelWorks", "already connected");
+  } else {
+    const yes = await confirm("Log in to ModelWorks now?");
+    if (!yes) {
+      console.log(
+        "Skipped login. Run `quack auth login` when ready, then `quack init` again to finish setup.",
       );
+      return;
     }
+    const ok = await performLogin();
+    if (!ok) {
+      console.log(
+        "Login failed. Run `quack auth login` to try again, then `quack init` to finish setup.",
+      );
+      return;
+    }
+    printStepDone("Log in to ModelWorks");
   }
 
-  // Build all rows: first row per circuit carries name/SSE/version/circuit UID;
-  // adapter rows carry the adapter type + adaptor UID.
-  interface Row {
-    name: string;
-    sse: string; // colored ✓ or ✗ or ~ or "" for adapter rows
-    adapter: string; // "" for circuit row
-    adaptorUid: string;
-    versionUid: string;
-    circuitUid: string;
+  // Step 2: verify the wallet has credits (routing fails on an empty wallet).
+  await walletCheckStep();
+
+  // Steps 3 + 4: default model, default agent.
+  await runOnboarding({ force });
+
+  const after = readState();
+  if (after.onboarded_model && after.onboarded_agent) {
+    console.log("\nSetup complete.");
   }
+}
 
-  const rows: Row[] = [];
-  for (const entry of config.circuits) {
-    const isDefault = config.default_circuit === entry.circuit_uid;
-    const s = state.circuits[entry.circuit_uid];
-    // Show the owner in the NAME column as `<username>/<circuit_name>` when
-    // synced (matches `quack history` and the /:username/:circuitName slug).
-    // The not-synced branch has no owner_username and falls back to the name.
-    const baseName = s?.owner_username
-      ? `${s.owner_username}/${entry.name}`
-      : entry.name;
-    const displayName = isDefault ? `${baseName} *` : baseName;
-    if (!s) {
-      rows.push({
-        name: displayName,
-        sse: `${RED}✗${RESET}`,
-        adapter: `${DIM}not synced (run \`quack refresh\`)${RESET}`,
-        adaptorUid: "",
-        versionUid: "",
-        circuitUid: entry.circuit_uid,
-      });
-      continue;
-    }
+// ---------------------------------------------------------------------------
+// models commands
+// ---------------------------------------------------------------------------
 
-    const sseOk = s.adapters.includes("OPEN_AI_SSE") && s.sse_adaptor_uid;
-    const sseMark = sseOk
-      ? `${GREEN}✓${RESET}`
-      : s.adapters.includes("OPEN_AI_SSE")
-        ? `${YELLOW}~${RESET}`
-        : `${RED}✗${RESET}`;
+interface ModelRow {
+  model: string;
+  zdr: string;
+  inputPrice: string;
+  outputPrice: string;
+  runs: string;
+  latency: string;
+  speed: string;
+  circuitUid: string;
+  versionState: string;
+}
 
-    // First row: circuit summary + first adapter (if any).
-    const firstAdapter = s.adapters.length > 0 ? s.adapters[0] : "";
-    const firstAdaptorUid = s.adapters.length > 0
-      ? (s.adaptor_uids?.[s.adapters[0]] ?? "—")
-      : "";
+/** Format a run count with thousands separators. */
+function formatRuns(runs: number | null): string {
+  if (runs === null) return "—";
+  return runs.toLocaleString("en-US");
+}
+
+/** Colorize a primary-version state for the table. */
+function formatVersionState(state: string): string {
+  switch (state.toUpperCase()) {
+    case "RUNNING":
+      return `${GREEN}${state}${RESET}`;
+    case "STAGING":
+      return `${YELLOW}${state}${RESET}`;
+    case "DEPRECATED":
+    case "DEACTIVATED":
+      return `${RED}${state}${RESET}`;
+    default:
+      return state || "—";
+  }
+}
+
+function familyRows(family: CatalogFamily): ModelRow[] {
+  const rows: ModelRow[] = [];
+  const floor = familyPriceFloor(family);
+  const zdrStatus = familyZdrStatus(family);
+  const hasStats = family.circuits.some((c) => c.stats !== null);
+  const totalRuns = family.circuits.reduce(
+    (sum, c) =>
+      sum + (c.available && c.enabled ? (c.stats?.runs ?? 0) : 0),
+    0,
+  );
+  rows.push({
+    model: `* ${family.name}`,
+    zdr: zdrStatus === "all" ? "✓" : zdrStatus === "some" ? "~" : "—",
+    inputPrice: floor ? formatCreditsPerMillion(floor.input) : "—",
+    outputPrice: floor ? formatCreditsPerMillion(floor.output) : "—",
+    runs: hasStats ? formatRuns(totalRuns) : "—",
+    latency: formatLatency(familyFastestLatency(family)),
+    speed: formatSpeed(familyFastestSpeed(family)),
+    circuitUid: "",
+    versionState: "",
+  });
+
+  for (const [index, circuit] of family.circuits.entries()) {
+    const unavailable = !circuit.available || !circuit.enabled;
+    const connector =
+      index === family.circuits.length - 1 ? "└─" : "├─";
+    const repo = circuit.owner_username
+      ? `${circuit.owner_username}/${circuit.name}`
+      : circuit.name;
     rows.push({
-      name: displayName,
-      sse: sseMark,
-      adapter: firstAdapter,
-      adaptorUid: firstAdaptorUid,
-      versionUid: s.version_uid,
-      circuitUid: s.circuit_uid,
+      model: `  ${connector} ${repo}${unavailable ? ` ${RED}(unavailable)${RESET}` : ""}`,
+      zdr: circuit.zero_data_retention ? "✓" : "—",
+      inputPrice: circuit.pricing
+        ? formatCreditsPerMillion(circuit.pricing.input_per_token)
+        : "—",
+      outputPrice: circuit.pricing
+        ? formatCreditsPerMillion(circuit.pricing.output_per_token)
+        : "—",
+      runs: formatRuns(circuit.stats?.runs ?? null),
+      latency: formatLatency(circuit.stats?.avg_response_time_ms ?? null),
+      speed: formatSpeed(circuit.stats?.avg_tokens_per_sec ?? null),
+      circuitUid: circuit.circuit_uid,
+      versionState: formatVersionState(circuit.version_state),
     });
-
-    // Remaining adapter rows.
-    for (let i = 1; i < s.adapters.length; i++) {
-      const adapter = s.adapters[i];
-      const uid = s.adaptor_uids?.[adapter] ?? "—";
-      rows.push({
-        name: "",
-        sse: "",
-        adapter,
-        adaptorUid: uid,
-        versionUid: "",
-        circuitUid: "",
-      });
-    }
   }
+  return rows;
+}
 
-  // Build columns for printTable.
+function printModelRows(rows: ModelRow[], long: boolean): void {
   const columns: TableColumn[] = [
-    { header: "NAME", values: rows.map((r) => r.name) },
-    { header: "SSE", values: rows.map((r) => r.sse) },
-    { header: "ADAPTER", values: rows.map((r) => r.adapter) },
-    { header: "ADAPTOR UID", values: rows.map((r) => r.adaptorUid), truncatable: true },
     {
-      header: "VERSION UID",
-      values: rows.map((r) => r.versionUid ? `${DIM}${r.versionUid}${RESET}` : ""),
-      truncatable: true,
+      header: "MODEL",
+      values: rows.map((r) => r.model),
+      truncatable: !long,
+      minWidth: 22,
     },
-  ];
-  if (long) {
-    columns.push({
+    {
       header: "CIRCUIT UID",
-      values: rows.map((r) => r.circuitUid ? `${DIM}${r.circuitUid}${RESET}` : ""),
-      truncatable: true,
-    });
-  }
-
+      // Never truncate: users need the full UID to reference the circuit.
+      values: rows.map((r) =>
+        r.circuitUid ? `${DIM}${r.circuitUid}${RESET}` : "",
+      ),
+    },
+    { header: "ZDR", values: rows.map((r) => r.zdr) },
+    { header: "STATUS", values: rows.map((r) => r.versionState) },
+    { header: "INPUT", values: rows.map((r) => r.inputPrice) },
+    { header: "OUTPUT", values: rows.map((r) => r.outputPrice) },
+    { header: "RUNS", values: rows.map((r) => r.runs) },
+    { header: "LATENCY", values: rows.map((r) => r.latency) },
+    { header: "SPEED", values: rows.map((r) => r.speed) },
+  ];
   printTable(columns);
 }
 
-async function cmdCircuitAdd(url: string): Promise<void> {
-  const apiBase = effectiveApiBase();
-  const result = await addCircuit(url, apiBase);
-  const adapterList = result.adapters.join(", ") || "(none)";
-  if (!result.added) {
-    console.log(`Circuit already added — refreshed state.`);
+
+async function cmdModelsList(opts: {
+  long?: boolean;
+  refresh?: boolean;
+}): Promise<void> {
+  const token = await requireToken();
+  const catalog = await withSpinner("Fetching model catalog…", () =>
+    loadCatalog({
+      apiBase: effectiveApiBase(),
+      token,
+      refresh: opts.refresh,
+    }),
+  );
+
+  const rows = catalog.families.flatMap(familyRows);
+  if (rows.length === 0) {
+    console.log("No models in the bundled manifest.");
+    return;
   }
-  if (result.sse_compatible) {
-    console.log(
-      `Added circuit '${result.name}' (SSE). Adapters: ${adapterList}.`,
-    );
-  } else {
-    console.log(
-      `Added circuit '${result.name}' (no SSE). Adapters: ${adapterList}. Will not be injected by \`quack opencode\`.`,
-    );
+  printModelRows(rows, opts.long ?? false);
+}
+
+async function cmdModelsSearch(
+  query: string,
+  opts: { long?: boolean },
+): Promise<void> {
+  const manifest = loadManifest();
+  const results = searchManifest(manifest, query);
+  if (results.length === 0) {
+    console.log(`No models match '${query}'.`);
+    return;
   }
 
-  // Auto-set default_circuit if this is SSE-compatible and no default is set.
-  if (result.sse_compatible && result.added) {
-    const config = readConfig();
-    if (!config.default_circuit) {
-      config.default_circuit = result.circuit_uid;
-      writeConfig(config);
-      console.log(`Set as default circuit (use \`quack circuit use <uid>\` to change).`);
+  const rows: ModelRow[] = [];
+  for (const { family, circuits } of results) {
+    rows.push({
+      model: `* ${family.name} ${DIM}(${family.id})${RESET}`,
+      zdr: "—",
+      inputPrice: "—",
+      outputPrice: "—",
+      runs: "—",
+      latency: "—",
+      speed: "—",
+      circuitUid: "",
+      versionState: "",
+    });
+    for (const [index, circuit] of circuits.entries()) {
+      const connector = index === circuits.length - 1 ? "└─" : "├─";
+      rows.push({
+        model: `  ${connector} ${circuit.circuit_uid}`,
+        zdr: "—",
+        inputPrice: "—",
+        outputPrice: "—",
+        runs: "—",
+        latency: "—",
+        speed: "—",
+        circuitUid: circuit.circuit_uid,
+        versionState: "",
+      });
     }
   }
+  printModelRows(rows, opts.long ?? false);
 }
 
-async function cmdCircuitRemove(ref: string): Promise<void> {
-  const result = await removeCircuit(ref);
-  console.log(`Removed circuit '${result.name}' (${result.circuit_uid}).`);
-
-  // Clear default_circuit if it pointed to the removed circuit.
+async function cmdModelsDescribe(
+  circuitUid: string,
+  opts: { refresh?: boolean },
+): Promise<void> {
+  const token = await requireToken();
+  const apiBase = effectiveApiBase();
+  const catalog = await withSpinner("Fetching model catalog…", () =>
+    loadCatalog({
+      apiBase,
+      token,
+      refresh: opts.refresh,
+    }),
+  );
   const config = readConfig();
-  if (config.default_circuit === result.circuit_uid) {
-    config.default_circuit = undefined;
-    writeConfig(config);
-    console.log(`Cleared default circuit.`);
-  }
-}
+  const description = formatCircuitDescription(
+    catalog,
+    circuitUid,
+    config.default_circuit,
+  );
 
-/** `quack circuit use <uid>` — set the default circuit. */
-function cmdCircuitUse(uid: string): void {
-  requireQuackProject();
-  const config = readConfig();
-  const entry = config.circuits.find((c) => c.circuit_uid === uid);
-  if (!entry) {
-    console.error(`Circuit ${uid} is not in this project.`);
-    console.error("Run `quack circuit list` to see available circuits.");
+  if (!description) {
+    console.error(`Circuit ${circuitUid} is not in the bundled manifest.`);
+    console.error("Run `quack models search <query>` to find a circuit.");
     process.exit(1);
   }
 
-  config.default_circuit = uid;
+  console.log(description);
+}
+
+async function cmdModelsSet(query?: string): Promise<void> {
+  const token = await requireToken();
+  const catalog = await withSpinner("Fetching model catalog…", () =>
+    loadCatalog({ apiBase: effectiveApiBase(), token }),
+  );
+  const candidates = buildModelCandidates(catalog);
+  if (candidates.length === 0) {
+    console.error("No available models in the catalog.");
+    process.exit(1);
+  }
+
+  let picked: ModelCandidate | null = null;
+  if (query) {
+    const resolution = resolveModelQuery(candidates, query);
+    if (resolution.kind === "unique") {
+      picked = resolution.candidate;
+    } else if (resolution.kind === "ambiguous") {
+      if (process.stdin.isTTY !== true) {
+        console.error(
+          `Query '${query}' matches ${resolution.matches.length} models; pass the exact circuit UID.`,
+        );
+        process.exit(1);
+      }
+      picked = await fuzzySelect(resolution.matches, {
+        title: `Multiple matches for '${query}'`,
+        maxVisible: 10,
+      });
+    } else {
+      console.error(`No models match '${query}'.`);
+      console.error("Run `quack models list` to see all models.");
+      process.exit(1);
+    }
+  } else {
+    if (process.stdin.isTTY !== true) {
+      console.error(
+        "`quack models set` needs a query when not interactive.\n" +
+          "Usage: quack models set <model | family | circuit-uid>",
+      );
+      process.exit(1);
+    }
+    picked = await fuzzySelect(candidates, {
+      title: "Pick your default model",
+      maxVisible: 10,
+    });
+  }
+
+  if (!picked) process.exit(1);
+
+  const config = readConfig();
+  if (picked.kind === "auto-route") {
+    delete config.default_circuit;
+    console.log(
+      `Default model set to ${GREEN}${picked.familyName} (Auto Route)${RESET}.`,
+    );
+  } else {
+    config.default_circuit = picked.circuitUid!;
+    console.log(
+      `Default model set to ${GREEN}${picked.label}${RESET} (${picked.circuitUid}).`,
+    );
+  }
   writeConfig(config);
-
-  // Check SSE compatibility from state.
   const state = readState();
-  const s = state.circuits[uid];
-  if (s && !s.adapters.includes("OPEN_AI_SSE")) {
-    console.log(`Set default circuit to '${entry.name}'.`);
-    console.log(`⚠ not SSE-compatible — won't appear as a model in OpenCode.`);
-  } else {
-    console.log(`Set default circuit to '${entry.name}'.`);
-  }
-}
-
-async function cmdCircuitRefresh(uid?: string): Promise<void> {
-  const apiBase = effectiveApiBase();
-  const results = await refreshCircuits(apiBase, uid);
-  for (const r of results) {
-    const sse = r.sse_compatible ? "SSE" : "no SSE";
-    console.log(
-      `Refreshed '${r.name}' (${r.circuit_uid}) → ${r.version_uid} [${sse}]`,
-    );
-  }
-}
-
-async function cmdCircuitDescribe(uid: string): Promise<void> {
-  if (!isQuackProject()) {
-    console.error("Not a quack project. Run `quack init` first.");
-    process.exit(1);
-  }
-  const config = readConfig();
-  const state = readState();
-  const entry = config.circuits.find((c) => c.circuit_uid === uid);
-  if (!entry) {
-    console.error(`Circuit ${uid} is not in this project.`);
-    process.exit(1);
-  }
-  const s = state.circuits[uid];
-
-  console.log(`Name:        ${entry.name}`);
-  console.log(`Circuit UID: ${uid}`);
-  console.log(`Default:     ${config.default_circuit === uid ? "yes" : "no"}`);
-  if (s) {
-    console.log(`Version UID: ${s.version_uid}`);
-    const sseOk = s.adapters.includes("OPEN_AI_SSE") && s.sse_adaptor_uid;
-    const sseStatus = sseOk
-      ? `${GREEN}✓${RESET} compatible`
-      : s.adapters.includes("OPEN_AI_SSE")
-        ? `${YELLOW}~${RESET} adapter missing`
-        : `${RED}✗${RESET} not compatible`;
-    console.log(`SSE:         ${sseStatus}`);
-    console.log();
-    console.log(`Adapters:`);
-    for (const adapter of s.adapters) {
-      const adaptorUid = s.adaptor_uids?.[adapter] ?? "—";
-      console.log(`  ${adapter.padEnd(18)} ${DIM}${adaptorUid}${RESET}`);
-    }
-    console.log();
-    console.log(`Added:       ${entry.added_at}`);
-    console.log(`Last sync:   ${s.resolved_at}`);
-  } else {
-    console.log(`SSE:         ${RED}✗${RESET} not synced`);
-    console.log();
-    console.log(`Run \`quack circuit refresh ${uid}\` to sync.`);
-  }
+  state.onboarded_model = true;
+  writeState(state);
 }
 
 // ---------------------------------------------------------------------------
 // auth commands
 // ---------------------------------------------------------------------------
 
+/**
+ * Run the OAuth login flow. Returns true on success; on failure prints
+ * the error, sets the exit code, and returns false. Shared by
+ * `quack auth login` and the `quack init` wizard.
+ */
+async function performLogin(apiBase?: string): Promise<boolean> {
+  const controller = new AbortController();
+  const onSigint = () => controller.abort();
+  process.once("SIGINT", onSigint);
+
+  let spinner: Ora | null = null;
+  let countdown: ReturnType<typeof setInterval> | null = null;
+
+  const stopWaiting = () => {
+    if (countdown) {
+      clearInterval(countdown);
+      countdown = null;
+    }
+    if (spinner) {
+      spinner.stop();
+      spinner = null;
+    }
+  };
+
+  const startWaiting = (timeoutMs: number) => {
+    if (!process.stderr.isTTY) {
+      log.info("Waiting for the browser callback…");
+      return;
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    const render = () => {
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      const minutes = Math.floor(remaining / 60);
+      const seconds = String(remaining % 60).padStart(2, "0");
+      if (spinner) {
+        spinner.text = `Waiting for you to finish in the browser… ${minutes}:${seconds} remaining`;
+      }
+    };
+
+    spinner = ora({
+      spinner: "dots",
+      stream: process.stderr,
+      color: false,
+    }).start();
+    render();
+    countdown = setInterval(render, 1000);
+  };
+
+  try {
+    const result = await login(apiBase, {
+      timeoutMs: DEFAULT_LOGIN_TIMEOUT_MS,
+      signal: controller.signal,
+      onAuthorizeUrl: (url, resolvedApiBase) => {
+        log.info("To continue, log in to ModelWorks.");
+        log.info(
+          `Opening your browser to connect to ${resolvedApiBase}...`,
+        );
+        log.warn(
+          `If the browser doesn't open, copy this URL into your browser:\n${url}`,
+        );
+        log.info("Press Ctrl+C to cancel.");
+        startWaiting(DEFAULT_LOGIN_TIMEOUT_MS);
+      },
+    });
+
+    stopWaiting();
+    log.success(
+      `Logged in to ModelWorks as ${result.username} (role: ${result.role})`,
+    );
+    return true;
+  } catch (err) {
+    stopWaiting();
+
+    if (err instanceof LoginTimeoutError) {
+      log.error(
+        "Login timed out after 5 minutes.\n" +
+          "No response was received from the browser.\n" +
+          "Run `quack auth login` to try again.",
+      );
+      process.exitCode = 1;
+    } else if (err instanceof LoginCancelledError) {
+      log.warn(
+        "Login cancelled.\n" +
+          "Run `quack auth login` when you're ready to try again.",
+      );
+      process.exitCode = 130;
+    } else {
+      log.error((err as Error).message);
+      process.exitCode = 1;
+    }
+    return false;
+  } finally {
+    process.removeListener("SIGINT", onSigint);
+    stopWaiting();
+  }
+}
+
+/** `quack auth login` — log in, then finish setup if it isn't done. */
 async function cmdAuthLogin(apiBase?: string): Promise<void> {
-  const result = await login(apiBase);
-  console.log(`Logged in as user ${result.user_uid} (role: ${result.role}).`);
+  const ok = await performLogin(apiBase);
+  if (ok) await runOnboarding();
 }
 
 async function cmdAuthLogout(): Promise<void> {
@@ -444,14 +563,15 @@ async function cmdAuthStatus(): Promise<void> {
     process.exit(1);
   }
 
-  // Fetch the username from the API for a friendlier display.
   let username = creds.user_uid;
   try {
     const res = await fetch(`${creds.api_base}/api/users/token`, {
       headers: { Authorization: `Bearer ${creds.access_token}` },
     });
     if (res.ok) {
-      const body = await res.json() as { payload?: { username?: string; name?: string } };
+      const body = (await res.json()) as {
+        payload?: { username?: string; name?: string };
+      };
       username = body.payload?.username ?? username;
     }
   } catch {
@@ -463,9 +583,10 @@ async function cmdAuthStatus(): Promise<void> {
   console.log(`API:   ${creds.api_base}`);
   const now = Math.floor(Date.now() / 1000);
   const remaining = creds.expires_at - now;
-  const expiry = remaining > 0
-    ? `${Math.floor(remaining / 60)}m remaining`
-    : "expired (will refresh on next use)";
+  const expiry =
+    remaining > 0
+      ? `${Math.floor(remaining / 60)}m remaining`
+      : "expired (will refresh on next use)";
   console.log(`Token: ${expiry}`);
 }
 
@@ -475,15 +596,19 @@ async function cmdAuthStatus(): Promise<void> {
 
 async function cmdAgentList(): Promise<void> {
   const agents = listAgents();
-  const config = isQuackProject() ? readConfig() : null;
-  const defaultAgent = config?.default_agent;
+  const config = readConfig();
+  const defaultAgent = config.default_agent;
 
   console.log("Available agents:\n");
   for (const agent of agents) {
-    const installed = isAgentAvailable(agent) ? `${GREEN}✓ installed${RESET}` : `${RED}✗ not installed${RESET}`;
+    const installed = isAgentAvailable(agent)
+      ? `${GREEN}✓ installed${RESET}`
+      : `${RED}✗ not installed${RESET}`;
     const isDefault = defaultAgent === agent.name ? "  default" : "";
     const installedPlain = stripAnsi(installed);
-    console.log(`  ${agent.name.padEnd(12)} ${installedPlain.padEnd(18)}${isDefault}  ${agent.description}`);
+    console.log(
+      `  ${agent.name.padEnd(12)} ${installedPlain.padEnd(18)}${isDefault}  ${agent.description}`,
+    );
   }
   console.log(
     "\nThese agents are built into quack. New agents appear automatically\nwhen you update quack.",
@@ -497,38 +622,44 @@ async function cmdAgentDescribe(name: string): Promise<void> {
     console.error("Run `quack agent list` to see available agents.");
     process.exit(1);
   }
-  const config = isQuackProject() ? readConfig() : null;
-  const isDefault = config?.default_agent === name;
+  const config = readConfig();
+  const isDefault = config.default_agent === name;
   const installed = isAgentAvailable(agent);
 
   console.log(`Name:        ${agent.name}`);
   console.log(`Description: ${agent.description}`);
   console.log(`Binary:      ${agent.binary}`);
-  console.log(`Status:      ${installed ? `${GREEN}✓${RESET} installed` : `${RED}✗${RESET} not installed`}`);
+  console.log(
+    `Status:      ${installed ? `${GREEN}✓${RESET} installed` : `${RED}✗${RESET} not installed`}`,
+  );
   if (isDefault) {
     console.log(`Default:     yes`);
   }
 }
 
-async function cmdAgentSet(name: string): Promise<void> {
-  const agent = getAgent(name);
+async function cmdAgentSet(name?: string): Promise<void> {
+  // No argument defaults to opencode — the only supported agent for now.
+  const target = name ?? "opencode";
+  const agent = getAgent(target);
   if (!agent) {
-    console.error(`Unknown agent: ${name}`);
+    console.error(`Unknown agent: ${target}`);
     console.error("Run `quack agent list` to see available agents.");
     process.exit(1);
   }
-  requireQuackProject();
-  const config = readConfig();
-  config.default_agent = name;
+  const config = ensureProject();
+  config.default_agent = target;
   writeConfig(config);
-  console.log(`Default agent set to ${GREEN}${name}${RESET}.`);
+  // An explicit set counts as completing the wizard's agent step.
+  const state = readState();
+  state.onboarded_agent = true;
+  writeState(state);
+  console.log(`Default agent set to ${GREEN}${target}${RESET}.`);
 }
 
 // ---------------------------------------------------------------------------
 // Interactive picker
 // ---------------------------------------------------------------------------
 
-/** Prompt the user to pick from a list of agents. Returns the chosen agent. */
 async function pickAgentInteractive(): Promise<string | null> {
   const available = listAvailableAgents();
   if (available.length === 0) return null;
@@ -557,36 +688,41 @@ async function pickAgentInteractive(): Promise<string | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Catalog loading for launch
+// ---------------------------------------------------------------------------
+
+async function loadLaunchCatalog(apiBase: string): Promise<Catalog> {
+  const token = await requireToken();
+  return withSpinner("Fetching model catalog…", () =>
+    loadCatalog({ apiBase, token }),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Bare `quack` — launch the default agent
 // ---------------------------------------------------------------------------
 
-async function cmdQuack(opts: { verbose?: boolean; debug?: boolean }): Promise<void> {
-  if (!isQuackProject()) {
-    console.error("Not a quack project. Run `quack init` first.");
-    process.exit(1);
-  }
-
-  const config = readConfig();
+async function cmdQuack(opts: {
+  verbose?: boolean;
+  debug?: boolean;
+}): Promise<void> {
+  const config = ensureProject();
   const state = readState();
 
-  // Resolve which agent to launch.
   let agentName: string | undefined;
   const result = resolveAgent(config.default_agent, state.last_agent);
 
   if (result.ok) {
     agentName = result.agent.name;
   } else if (result.message === "__PROMPT__") {
-    // Interactive picker — multiple agents available, no default set.
     if (!isInteractive()) {
       console.error(
-        'No default agent set and multiple are installed. Set "default_agent" in .quack/config.json.',
+        'No default agent set and multiple are installed. Set "default_agent" in ~/.config/quack/config.json.',
       );
       process.exit(1);
     }
     const picked = await pickAgentInteractive();
-    if (!picked) {
-      process.exit(1);
-    }
+    if (!picked) process.exit(1);
     agentName = picked;
   } else {
     console.error(result.message);
@@ -599,11 +735,9 @@ async function cmdQuack(opts: { verbose?: boolean; debug?: boolean }): Promise<v
     process.exit(1);
   }
 
-  // Auto-sync circuits (cloned repo case).
   const apiBase = effectiveApiBase();
-  await ensureState(apiBase);
+  const catalog = await loadLaunchCatalog(apiBase);
 
-  // Launch with no args.
   const getAccessToken = () => {
     const c = loadCredentials();
     if (!c) {
@@ -612,14 +746,12 @@ async function cmdQuack(opts: { verbose?: boolean; debug?: boolean }): Promise<v
     return c.access_token;
   };
 
-  const freshState = readState();
-  const freshConfig = readConfig();
   const ctx = {
     proxyPort: 0,
     apiBase,
     getAccessToken,
-    state: freshState,
-    config: freshConfig,
+    catalog,
+    config,
   };
 
   const launchResult = await agent.launch(ctx, {
@@ -629,7 +761,6 @@ async function cmdQuack(opts: { verbose?: boolean; debug?: boolean }): Promise<v
     print: false,
   });
 
-  // Save the last-used agent.
   if (launchResult.exitCode !== null) {
     const s = readState();
     s.last_agent = agentName;
@@ -639,10 +770,14 @@ async function cmdQuack(opts: { verbose?: boolean; debug?: boolean }): Promise<v
 }
 
 // ---------------------------------------------------------------------------
-// Agent launch (quack opencode / quack <agent>)
+// Agent launch (quack agent opencode / quack agent opencode-desktop)
 // ---------------------------------------------------------------------------
 
-async function cmdAgentLaunch(agentName: string, args: string[], opts: { print?: boolean; verbose?: boolean; debug?: boolean }): Promise<void> {
+async function cmdAgentLaunch(
+  agentName: string,
+  args: string[],
+  opts: { print?: boolean; verbose?: boolean; debug?: boolean },
+): Promise<void> {
   const agent = getAgent(agentName);
   if (!agent) {
     console.error(`Unknown agent: ${agentName}`);
@@ -652,18 +787,9 @@ async function cmdAgentLaunch(agentName: string, args: string[], opts: { print?:
 
   const passThrough = args.filter((a) => !a.startsWith("--"));
   const apiBase = effectiveApiBase();
+  const config = ensureProject();
+  const catalog = await loadLaunchCatalog(apiBase);
 
-  if (!isQuackProject()) {
-    console.error("Not a quack project. Run `quack init` first.");
-    process.exit(1);
-  }
-
-  // Auto-sync: create adaptors for circuits in config but missing from
-  // state (cloned repo case — like `npm install` creating node_modules).
-  await ensureState(apiBase);
-
-  // `getAccessToken` must return the live (possibly-refreshed) token.
-  // We read from disk on every call so the proxy always sees the latest.
   const getAccessToken = () => {
     const c = loadCredentials();
     if (!c) {
@@ -672,14 +798,11 @@ async function cmdAgentLaunch(agentName: string, args: string[], opts: { print?:
     return c.access_token;
   };
 
-  const state = readState();
-  const config = readConfig();
-
   const ctx = {
     proxyPort: 0,
     apiBase,
     getAccessToken,
-    state,
+    catalog,
     config,
   };
 
@@ -699,13 +822,10 @@ async function cmdAgentLaunch(agentName: string, args: string[], opts: { print?:
 // history
 // ---------------------------------------------------------------------------
 
-async function cmdHistory(filter: string | undefined, opts: { user?: string; circuit?: string }): Promise<void> {
-  if (!isQuackProject()) {
-    console.error("Not a quack project. Run `quack init` first.");
-    process.exit(1);
-  }
-
-  // If a specific run UID is given, show full details.
+async function cmdHistory(
+  filter: string | undefined,
+  opts: { user?: string; circuit?: string },
+): Promise<void> {
   if (filter && !filter.startsWith("-")) {
     const record = getRunRecord(filter);
     if (!record) {
@@ -735,10 +855,7 @@ async function cmdHistory(filter: string | undefined, opts: { user?: string; cir
     return;
   }
 
-  // List runs in table format.
   let records = listRunRecords();
-
-  // Apply filters.
   if (opts.user) {
     records = records.filter((r) => r.caller_username === opts.user);
   }
@@ -747,11 +864,12 @@ async function cmdHistory(filter: string | undefined, opts: { user?: string; cir
   }
 
   if (records.length === 0) {
-    console.log("No run history. Runs are saved automatically after each circuit request.");
+    console.log(
+      "No run history. Runs are saved automatically after each circuit request.",
+    );
     return;
   }
 
-  // Table: RUN UID, CIRCUIT, CALLER, STATUS, COST, DURATION
   const rows = records.map((r) => {
     const isCompleted = r.status === "COMPLETED" || r.status === "Completed";
     const isFailed = r.status === "EXCEPTION" || r.status === "FAILED";
@@ -766,12 +884,17 @@ async function cmdHistory(filter: string | undefined, opts: { user?: string; cir
       caller: r.caller_username,
       status: statusCol,
       cost: r.cost_credits !== null ? String(r.cost_credits) : "—",
-      duration: r.duration_ms !== null ? (r.duration_ms / 1000).toFixed(1) + "s" : "—",
+      duration:
+        r.duration_ms !== null ? (r.duration_ms / 1000).toFixed(1) + "s" : "—",
     };
   });
 
   printTable([
-    { header: "RUN UID", values: rows.map((r) => `${DIM}${r.runUid}${RESET}`), truncatable: true },
+    {
+      header: "RUN UID",
+      values: rows.map((r) => `${DIM}${r.runUid}${RESET}`),
+      truncatable: true,
+    },
     { header: "CIRCUIT", values: rows.map((r) => r.circuit) },
     { header: "CALLER", values: rows.map((r) => r.caller) },
     { header: "STATUS", values: rows.map((r) => r.status) },
@@ -793,77 +916,69 @@ function buildCli(): Command {
     .version(BUILD_ID, "-v, --version")
     .option("--api-base <url>", "Override API base URL")
     .option("--verbose", "Verbose output (proxy request logging)")
-    .option("--debug", "Debug mode (full proxy request/response logging to .quack/debug.log)")
-    .helpOption("-h, --help", "Show help");
+    .option(
+      "--debug",
+      "Debug mode (full proxy request/response logging to ~/.config/quack/debug.log)",
+    )
+    .helpOption("-h, --help", "Show help")
+    // Wrong commands should teach the user what to do next.
+    .showSuggestionAfterError()
+    .showHelpAfterError();
 
-  // init
   program
     .command("init")
-    .description("Initialize a quack project (.quack/ directory)")
-    .option("--force", "Overwrite existing .quack/ directory")
+    .description(
+      "Run the setup wizard: log in, verify your wallet, pick a default model and agent",
+    )
+    .option("--force", "Reset config and re-run all setup steps")
     .action(async (opts) => {
-      requireAuth();
       await cmdInit(opts);
     });
 
-  // circuit group
-  const circuit = program
-    .command("circuit")
-    .description("Manage circuits in this project");
+  // models group
+  const models = program
+    .command("models")
+    .description("Browse the bundled model catalog");
 
-  circuit
+  models
     .command("list")
-    .description("List circuits and their adapters")
-    .option("-l, --long", "Show full UIDs (CIRCUIT UID column)")
+    .description("List models, pricing, latency, and speed")
+    .option("-l, --long", "Show full model names")
+    .option("--refresh", "Bypass the catalog cache")
     .action(async (opts) => {
       requireAuth();
-      await cmdCircuitList(opts);
+      await cmdModelsList(opts);
     });
 
-  circuit
-    .command("add <url>")
-    .description("Add a circuit by URL or UID")
-    .action(async (url) => {
-      requireAuth();
-      await cmdCircuitAdd(url);
+  models
+    .command("search <query>")
+    .description("Search the bundled manifest")
+    .option("-l, --long", "Show full model names")
+    .action(async (query, opts) => {
+      await cmdModelsSearch(query, opts);
     });
 
-  circuit
-    .command("remove <uid>")
-    .description("Remove a circuit from this project")
-    .action(async (uid) => {
+  models
+    .command("describe <circuit_uid>")
+    .description("Show details for a circuit in the bundled manifest")
+    .option("--refresh", "Bypass the catalog cache")
+    .action(async (circuitUid: string, opts) => {
       requireAuth();
-      await cmdCircuitRemove(uid);
+      await cmdModelsDescribe(circuitUid, opts);
     });
 
-  circuit
-    .command("refresh [uid]")
-    .description("Re-resolve circuit version and adapters")
-    .action(async (uid) => {
+  models
+    .command("set [query]")
+    .description("Set the default model (no query = interactive picker)")
+    .action(async (query: string | undefined) => {
       requireAuth();
-      await cmdCircuitRefresh(uid);
-    });
-
-  circuit
-    .command("describe <uid>")
-    .description("Show detailed information about a circuit")
-    .action(async (uid) => {
-      requireAuth();
-      await cmdCircuitDescribe(uid);
-    });
-
-  circuit
-    .command("use <uid>")
-    .description("Set the default circuit (used as the default model in OpenCode)")
-    .action(async (uid: string) => {
-      requireAuth();
-      cmdCircuitUse(uid);
+      await cmdModelsSet(query);
     });
 
   // agent group
   const agent = program
     .command("agent")
-    .description("List and inspect available agents");
+    .description("Manage and launch agents");
 
   agent
     .command("list")
@@ -880,10 +995,39 @@ function buildCli(): Command {
     });
 
   agent
-    .command("set <name>")
-    .description("Set the default agent (written to .quack/config.json)")
-    .action(async (name) => {
+    .command("set [name]")
+    .description("Set the default agent (no name = interactive pick)")
+    .action(async (name?: string) => {
       await cmdAgentSet(name);
+    });
+
+  agent
+    .command("opencode [args...]")
+    .description("Launch OpenCode with ModelWorks models")
+    .option("--print", "Show injected config, don't launch")
+    .allowUnknownOption(true)
+    .action(async (args, opts) => {
+      requireAuth();
+      await cmdAgentLaunch("opencode", args ?? [], opts);
+    });
+
+  agent
+    .command("opencode-desktop")
+    .description("Launch OpenCode Desktop with ModelWorks models")
+    .option("--print", "Show injected config, don't launch")
+    .action(async (opts) => {
+      requireAuth();
+      await cmdAgentLaunch("opencode-desktop", [], opts);
+    });
+
+  agent
+    .command("history [filter]")
+    .description("Show circuit run history (list, or show a specific run by UID)")
+    .option("--user <name>", "Filter by caller username")
+    .option("--circuit <uid>", "Filter by circuit UID")
+    .action(async (filter, opts) => {
+      requireAuth();
+      await cmdHistory(filter, opts);
     });
 
   // auth group
@@ -913,30 +1057,10 @@ function buildCli(): Command {
       await cmdAuthStatus();
     });
 
-  // opencode — launch OpenCode (built-in agent)
-  program
-    .command("opencode [args...]")
-    .description("Launch OpenCode with SSE circuits as model providers")
-    .option("--print", "Show injected config, don't launch")
-    .allowUnknownOption(true)
-    .action(async (args, opts) => {
-      requireAuth();
-      await cmdAgentLaunch("opencode", args ?? [], opts);
-    });
-
-  // history — list and show circuit run history
-  program
-    .command("history [filter]")
-    .description("Show circuit run history (list, or show a specific run by UID)")
-    .option("--user <name>", "Filter by caller username")
-    .option("--circuit <uid>", "Filter by circuit UID")
-    .action(async (filter, opts) => {
-      requireAuth();
-      await cmdHistory(filter, opts);
-    });
+  // wallet group (balance / transactions / reload)
+  registerWalletCommand(program);
 
   // Bare `quack` — launch the default agent.
-  // Commander calls the default action when no subcommand is given.
   program.action(async (opts) => {
     requireAuth();
     await cmdQuack(opts);
@@ -953,8 +1077,6 @@ async function main(): Promise<void> {
   const program = buildCli();
   const argv = process.argv.slice(2);
 
-  // Set QUACK_API_BASE from the global --api-base flag before any
-  // command handler runs, so effectiveApiBase() picks it up.
   const apiBaseIdx = argv.indexOf("--api-base");
   if (apiBaseIdx !== -1 && apiBaseIdx + 1 < argv.length) {
     process.env.QUACK_API_BASE = argv[apiBaseIdx + 1];
