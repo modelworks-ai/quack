@@ -281,6 +281,10 @@ Runtime dependencies are `commander` (CLI parsing), `ora` (login spinner), and
 asset are bundled into `dist/`, so the curl installer is self-contained and
 doesn't need `node_modules`. TypeScript strict mode. ESM.
 
+CLI design rules live in [STYLEGUIDE.md](STYLEGUIDE.md) — a quack-specific
+distillation of [clig.dev](https://clig.dev/) and the gh/gcloud conventions,
+with an audit of the rules quack doesn't follow yet.
+
 ## License
 
 MIT
