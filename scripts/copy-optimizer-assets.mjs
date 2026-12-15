@@ -31,3 +31,11 @@ const dest = path.join(destDir, "llmtrim_wasm_bg.wasm");
 fs.mkdirSync(destDir, { recursive: true });
 fs.copyFileSync(source, dest);
 console.log(`copied optimizer wasm → ${path.relative(root, dest)}`);
+
+// Mark the output as ESM. The dist/ directory is copied standalone by the
+// curl installer (no repo package.json beside it), so without this Node
+// walks up the tree and may hit a typeless package.json, warning and
+// reparsing every module as ESM (MODULE_TYPELESS_PACKAGE_JSON).
+const marker = path.join(root, outDir, "package.json");
+fs.writeFileSync(marker, `${JSON.stringify({ type: "module" }, null, 2)}\n`);
+console.log(`wrote ESM marker → ${path.relative(root, marker)}`);
