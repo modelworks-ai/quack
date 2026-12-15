@@ -250,6 +250,9 @@ async function cmdDescribe(uid: string): Promise<void> {
     const suffix = tx.circuit_uid ? ` (${tx.circuit_uid})` : "";
     console.log(`  Circuit     ${name}${suffix}`);
   }
+  if (tx.circuit_version_uid) {
+    console.log(`  Version     ${tx.circuit_version_uid}`);
+  }
   if (tx.circuit_run_uid) {
     const state = tx.run_state ? ` (${tx.run_state})` : "";
     console.log(`  Run         ${tx.circuit_run_uid}${state}`);
