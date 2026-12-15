@@ -312,7 +312,7 @@ test("wallet transactions describe: renders full details for a run deduction", a
     assert.match(out, /-0\.000468/);
     assert.match(out, /2026-12-14 12:34:56 UTC/);
     assert.match(out, /deepseek-v41-flash \(cv-test\)/);
-    assert.match(out, /Version\s+cv-gztzpvt2xnze1yzf/);
+    assert.match(out, /Circuit version\s+cv-gztzpvt2xnze1yzf/);
     assert.match(out, /cr-xqavz7hle9r66rmaid94drla \(COMPLETED\)/);
     assert.match(out, /Owner\s+openscale/);
     assert.match(out, /quack agent history cr-xqavz7hle9r66rmaid94drla/);
@@ -349,7 +349,7 @@ test("wallet transactions describe: renders a top-up without circuit rows", asyn
     assert.match(out, /\+20/);
     assert.match(out, /Credit pack purchase/);
     assert.ok(!out.includes("Circuit"));
-    assert.ok(!out.includes("Version"));
+    assert.ok(!out.includes("Circuit version"));
     assert.ok(!out.includes("Run "));
     assert.ok(!out.includes("quack agent history"));
   } finally {
