@@ -80,7 +80,7 @@ quack                                    Launch the default agent (opencode)
 quack init [--force]                     Run the setup wizard (login + wallet check + defaults); --force resets
 
 quack models list [--long] [--refresh]   Models, pricing, latency, speed
-quack models search <query>              Search the bundled manifest
+quack models search <query> [--refresh]  Search the model catalog
 quack models describe <circuit_uid>      Show details for a circuit
 quack models set [query]                 Set the default model (no arg → interactive picker)
 

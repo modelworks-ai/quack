@@ -13,10 +13,10 @@ const GREEN = "\x1b[32m";
 const RESET = "\x1b[0m";
 
 /** Product display name shown in the wizard header. */
-export const PRODUCT_NAME = "xRouter";
+export const PRODUCT_NAME = "quack";
 
 /** Repository URL shown under the product name. */
-export const GITHUB_URL = "github.com/xrouter_ai/xrouter";
+export const GITHUB_URL = "github.com/modelworks-ai/quack";
 
 /**
  * Print the wizard header: product name, version, GitHub URL, then a

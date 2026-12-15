@@ -69,20 +69,37 @@ export interface ManifestSearchResult {
   circuits: ManifestCircuit[];
 }
 
+/** Minimal family shape that {@linkcode searchFamilies} can search over. */
+export interface SearchableFamily {
+  id: string;
+  name: string;
+  vendor?: string | null;
+  description?: string | null;
+  circuits: Array<{ circuit_uid: string }>;
+}
+
+export interface SearchResult<F extends SearchableFamily> {
+  family: F;
+  circuits: F["circuits"];
+}
+
 /**
  * Case-insensitive search over family metadata and circuit UIDs.
  * Returns matching families with the matching circuits (or all circuits
  * when the family itself matched).
+ *
+ * Works over both manifest families (via {@linkcode searchManifest}) and
+ * resolved catalog families (`CatalogFamily` is structurally compatible).
  */
-export function searchManifest(
-  manifest: Manifest,
+export function searchFamilies<F extends SearchableFamily>(
+  families: F[],
   query: string,
-): ManifestSearchResult[] {
+): SearchResult<F>[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
 
-  const results: ManifestSearchResult[] = [];
-  for (const family of manifest.families) {
+  const results: SearchResult<F>[] = [];
+  for (const family of families) {
     const familyHaystack = [
       family.id,
       family.name,
@@ -93,11 +110,11 @@ export function searchManifest(
       .toLowerCase();
 
     if (familyHaystack.includes(q)) {
-      results.push({ family, circuits: family.circuit_versions });
+      results.push({ family, circuits: family.circuits });
       continue;
     }
 
-    const circuits = family.circuit_versions.filter((c) =>
+    const circuits = family.circuits.filter((c) =>
       c.circuit_uid.toLowerCase().includes(q),
     );
     if (circuits.length > 0) {
@@ -105,4 +122,16 @@ export function searchManifest(
     }
   }
   return results;
+}
+
+/** Search the bundled manifest. See {@linkcode searchFamilies}. */
+export function searchManifest(
+  manifest: Manifest,
+  query: string,
+): ManifestSearchResult[] {
+  const families = manifest.families.map((family) => ({
+    ...family,
+    circuits: family.circuit_versions,
+  }));
+  return searchFamilies(families, query);
 }
