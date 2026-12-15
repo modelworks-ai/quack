@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { getConfigDir } from "./auth.js";
+import { normalizeConfig } from "./config_keys.js";
 import type { XrouterConfig, XrouterState } from "./types.js";
 
 /** Path to the global xrouter config home (same dir as credentials). */
@@ -100,6 +101,12 @@ export function ensureProject(): XrouterConfig {
 /**
  * Read the config, returning defaults if `config.json` doesn't exist.
  *
+ * The file is user-editable, so the read path hardens it: malformed
+ * JSON exits with an actionable error (naming the file and the reset
+ * command) instead of a raw stack trace, unknown keys are dropped
+ * with a stderr warning + did-you-mean, and out-of-enum values for
+ * the schema-local keys are a hard error listing the valid values.
+ *
  * Legacy `circuits` arrays (from the removed `xrouter circuit add` flow) are
  * dropped — the bundled manifest is now the source of truth.
  */
@@ -110,11 +117,38 @@ export function readConfig(): XrouterConfig {
   } catch {
     return emptyConfig();
   }
-  const parsed = JSON.parse(raw) as XrouterConfig & { circuits?: unknown };
+
+  let parsed: XrouterConfig & { circuits?: unknown };
+  try {
+    parsed = JSON.parse(raw) as XrouterConfig & { circuits?: unknown };
+  } catch (err) {
+    console.error(
+      `${configPath()} is not valid JSON (${(err as Error).message}).`,
+    );
+    console.error(
+      "Fix the file, or reset to defaults with `xrouter init --force`.",
+    );
+    process.exit(1);
+  }
   if ("circuits" in parsed) {
     delete parsed.circuits;
   }
-  return parsed;
+
+  let config: XrouterConfig;
+  try {
+    const normalized = normalizeConfig(parsed);
+    config = normalized.config;
+    for (const warning of normalized.warnings) {
+      console.error(`warning: ${warning}`);
+    }
+  } catch (err) {
+    console.error(`${configPath()}: ${(err as Error).message}`);
+    console.error(
+      "Fix the file, or reset to defaults with `xrouter init --force`.",
+    );
+    process.exit(1);
+  }
+  return config;
 }
 
 /** Write the config. */

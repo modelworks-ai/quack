@@ -30,15 +30,23 @@ import {
   formatSpeed,
   loadCatalog,
 } from "./catalog.js";
+import {
+  CONFIG_KEYS,
+  CONFIG_KEY_NAMES,
+  unknownKeyError,
+  validateConfigValue,
+} from "./config_keys.js";
 import { listRunRecords, getRunRecord } from "./history.js";
 import { searchFamilies } from "./manifest.js";
 import {
+  configPath,
   ensureProject,
   initProject,
   readConfig,
   readState,
   writeConfig,
   writeState,
+  xrouterDir,
 } from "./project.js";
 import { runOnboarding } from "./onboarding.js";
 import {
@@ -443,22 +451,20 @@ async function cmdModelsSet(query?: string): Promise<void> {
 
   if (!picked) process.exit(1);
 
-  const config = readConfig();
   if (picked.kind === "auto-route") {
-    delete config.default_circuit;
     console.log(
       `Default model set to ${C.green}${picked.familyName} (Auto Route)${C.reset}.`,
     );
   } else {
-    config.default_circuit = picked.circuitUid!;
     console.log(
       `Default model set to ${C.green}${picked.label}${C.reset} (${picked.circuitUid}).`,
     );
   }
-  writeConfig(config);
-  const state = readState();
-  state.onboarded_model = true;
-  writeState(state);
+  // An explicit set counts as completing the wizard's model step.
+  writeConfigEntry(
+    "default_circuit",
+    picked.kind === "auto-route" ? undefined : picked.circuitUid!,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -709,14 +715,173 @@ async function cmdAgentSet(name?: string): Promise<void> {
     console.error("Run `xrouter agent list` to see available agents.");
     process.exit(1);
   }
-  const config = ensureProject();
-  config.default_agent = target;
-  writeConfig(config);
+  ensureProject();
   // An explicit set counts as completing the wizard's agent step.
-  const state = readState();
-  state.onboarded_agent = true;
-  writeState(state);
+  writeConfigEntry("default_agent", target);
   console.log(`Default agent set to ${C.green}${target}${C.reset}.`);
+}
+
+// ---------------------------------------------------------------------------
+// config commands
+// ---------------------------------------------------------------------------
+
+/** Config keys `config set`/`unset` may write (everything but read-only). */
+type WritableConfigKey = "default_agent" | "default_circuit" | "routing_strategy" | "input_optimizer";
+
+/**
+ * Write one config key — or remove it, when `value` is `undefined` — and
+ * apply the onboarding side-effects. Shared by `config set`, `config
+ * unset`, `agent set`, and `models set` so the write path (including
+ * the `onboarded_*` flags) cannot drift between them.
+ */
+function writeConfigEntry(key: WritableConfigKey, value: string | undefined): void {
+  const config = readConfig();
+  const record = config as unknown as Record<string, unknown>;
+  if (value === undefined) {
+    delete record[key];
+  } else {
+    record[key] = value;
+  }
+  writeConfig(config);
+
+  // Setting the default agent/circuit outside the wizard also counts as
+  // completing that wizard step, so `xrouter init` doesn't re-prompt.
+  if (key === "default_agent" || key === "default_circuit") {
+    const state = readState();
+    if (key === "default_agent") state.onboarded_agent = true;
+    else state.onboarded_model = true;
+    writeState(state);
+  }
+}
+
+/**
+ * Effective value of a key: the stored value, else the schema default.
+ * Keys with no default (`default_agent`, `default_circuit`) read as "".
+ */
+function effectiveConfigValue(key: string): string {
+  const stored = (readConfig() as unknown as Record<string, unknown>)[key];
+  if (stored !== undefined) return String(stored);
+  return CONFIG_KEYS[key]?.default ?? "";
+}
+
+/** `xrouter config list` — every key, its effective value, one line of help. */
+function cmdConfigList(): void {
+  const config = readConfig();
+  if (isJsonMode()) {
+    console.log(JSON.stringify(config, null, 2));
+    return;
+  }
+  printTable([
+    { header: "Key", values: [...CONFIG_KEY_NAMES] },
+    {
+      header: "Value",
+      values: CONFIG_KEY_NAMES.map((key) => {
+        const stored = (config as unknown as Record<string, unknown>)[key];
+        if (stored !== undefined) return String(stored);
+        // Unset keys show what they *resolve* to, so the table is the
+        // whole story: Auto Route for default_circuit, the schema
+        // default for the enums, "(unset)" for the agent.
+        if (key === "default_circuit") {
+          return `${C.dim}auto-route (default)${C.reset}`;
+        }
+        const fallback = CONFIG_KEYS[key].default;
+        if (fallback !== undefined) {
+          return `${fallback} ${C.dim}(default)${C.reset}`;
+        }
+        return `${C.dim}(unset)${C.reset}`;
+      }),
+    },
+    {
+      header: "Description",
+      truncatable: true,
+      values: CONFIG_KEY_NAMES.map((key) => CONFIG_KEYS[key].description),
+    },
+  ]);
+  if (!isQuietMode()) {
+    console.log(`${C.dim}Config file: ${configPath()}${C.reset}`);
+  }
+}
+
+/** `xrouter config get <key>` — bare effective value (gh style). */
+function cmdConfigGet(key: string): void {
+  if (!(key in CONFIG_KEYS)) {
+    console.error(unknownKeyError(key));
+    process.exit(1);
+  }
+  const value = effectiveConfigValue(key);
+  if (isJsonMode()) {
+    console.log(JSON.stringify(value));
+    return;
+  }
+  console.log(value);
+}
+
+/** `xrouter config set <key> <value>` — validate, then write. */
+async function cmdConfigSet(key: string, value: string): Promise<void> {
+  const schemaError = validateConfigValue(key, value);
+  if (schemaError) {
+    console.error(schemaError);
+    process.exit(1);
+  }
+
+  if (key === "default_agent") {
+    const agent = getAgent(value);
+    if (!agent) {
+      console.error(`Unknown agent: ${value}`);
+      console.error("Run `xrouter agent list` to see available agents.");
+      process.exit(1);
+    }
+  }
+
+  if (key === "default_circuit") {
+    const token = await requireToken();
+    const catalog = await withSpinner("Fetching model catalog…", () =>
+      loadCatalog({ apiBase: effectiveApiBase(), token }),
+    );
+    if (!buildModelCandidates(catalog).some((c) => c.circuitUid === value)) {
+      console.error(`'${value}' is not a circuit in the catalog.`);
+      console.error(
+        "Pick one with `xrouter models set <model | family | circuit-uid>`.",
+      );
+      process.exit(1);
+    }
+  }
+
+  writeConfigEntry(key as WritableConfigKey, value);
+  if (key === "default_agent") {
+    console.log(`Default agent set to ${C.green}${value}${C.reset}.`);
+  } else if (key === "default_circuit") {
+    console.log(`Default circuit set to ${C.green}${value}${C.reset}.`);
+  } else {
+    console.log(`${key} set to ${C.green}${value}${C.reset}.`);
+  }
+}
+
+/** `xrouter config unset <key>` — remove the key, returning to its default. */
+function cmdConfigUnset(key: string): void {
+  if (!(key in CONFIG_KEYS)) {
+    console.error(unknownKeyError(key));
+    process.exit(1);
+  }
+  if (CONFIG_KEYS[key].readonly) {
+    console.error(`'${key}' is read-only (managed by xrouter).`);
+    process.exit(1);
+  }
+  writeConfigEntry(key as WritableConfigKey, undefined);
+  if (key === "default_circuit") {
+    console.log(`Unset default_circuit (back to ${C.green}Auto Route${C.reset}).`);
+  } else if (CONFIG_KEYS[key].default !== undefined) {
+    console.log(
+      `Unset ${key} (default: ${C.green}${CONFIG_KEYS[key].default}${C.reset}).`,
+    );
+  } else {
+    console.log(`Unset ${key}.`);
+  }
+}
+
+/** `xrouter config path` — where the config files live. */
+function cmdConfigPath(): void {
+  console.log(xrouterDir());
 }
 
 // ---------------------------------------------------------------------------
@@ -780,7 +945,7 @@ async function cmdXrouter(opts: {
   } else if (result.message === "__PROMPT__") {
     if (!isInteractive()) {
       console.error(
-        'No default agent set and multiple are installed. Set "default_agent" in ~/.config/xrouter/config.json.',
+        `No default agent set and multiple are installed. Run 'xrouter config set default_agent <name>' to choose one.`,
       );
       process.exit(1);
     }
@@ -1106,6 +1271,47 @@ function buildCli(): Command {
     .action(async (filter, opts) => {
       requireAuth();
       await cmdHistory(filter, opts);
+    });
+
+  // config group (list / get / set / unset / path)
+  const config = program
+    .command("config")
+    .description("View and edit xrouter settings");
+
+  config
+    .command("list")
+    .description("Show all config keys and their effective values")
+    .action(async () => {
+      await cmdConfigList();
+    });
+
+  config
+    .command("get <key>")
+    .description("Show the effective value of one config key")
+    .action(async (key: string) => {
+      await cmdConfigGet(key);
+    });
+
+  config
+    .command("set <key> <value>")
+    .description("Set a config key (validated before writing)")
+    .action(async (key: string, value: string) => {
+      requireAuth();
+      await cmdConfigSet(key, value);
+    });
+
+  config
+    .command("unset <key>")
+    .description("Remove a config key, returning to its default")
+    .action(async (key: string) => {
+      await cmdConfigUnset(key);
+    });
+
+  config
+    .command("path")
+    .description("Print the xrouter config directory")
+    .action(async () => {
+      await cmdConfigPath();
     });
 
   // auth group
