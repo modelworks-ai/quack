@@ -48,6 +48,7 @@ import {
   type ModelCandidate,
 } from "./ui/picker.js";
 import { withSpinner } from "./spinner.js";
+import { printLogo } from "./ui/logo.js";
 import {
   getAgent,
   isAgentAvailable,
@@ -190,19 +191,81 @@ async function requireToken(): Promise<string> {
 // init
 // ---------------------------------------------------------------------------
 
-async function cmdInit(opts: { force?: boolean }): Promise<void> {
-  initProject(opts.force ?? false);
-  if (loadCredentials()) {
-    await runOnboarding({ force: opts.force ?? false });
-  } else {
-    console.log(
-      "Next: `quack auth login` to connect your ModelWorks account.",
-    );
+/** Ask a yes/no question on the terminal. Returns the answer. */
+async function confirm(question: string): Promise<boolean> {
+  const readline = await import("node:readline/promises");
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+  try {
+    const answer = (await rl.question(`${question} (y/n): `)).trim().toLowerCase();
+    return answer === "y" || answer === "yes";
+  } finally {
+    rl.close();
   }
 }
 
-async function cmdSetup(): Promise<void> {
-  await runOnboarding({ force: true });
+/**
+ * `quack init` — the setup wizard. One command, three steps:
+ *   1. Log in to ModelWorks (skipped when already logged in).
+ *   2. Pick a default model.
+ *   3. Set the default agent (opencode-only for now).
+ *
+ * Steps already completed (tracked in state.json) are skipped unless
+ * `--force` is given, so re-running `quack init` is always safe.
+ */
+async function cmdInit(opts: { force?: boolean }): Promise<void> {
+  initProject(opts.force ?? false);
+  const force = opts.force ?? false;
+
+  // Non-interactive shells can't run the wizard — leave the config home
+  // in place and point at the commands that finish the job.
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+    if (!loadCredentials()) {
+      console.log("Next: `quack auth login` to connect your ModelWorks account.");
+    } else {
+      console.log(
+        "Config ready. Run `quack init` in an interactive terminal to pick your defaults.",
+      );
+    }
+    return;
+  }
+
+  printLogo();
+
+  // Step 1: log in to ModelWorks.
+  if (loadCredentials()) {
+    log.info("Already logged in to ModelWorks.");
+  } else {
+    const yes = await confirm("Log in to ModelWorks now?");
+    if (!yes) {
+      console.log(
+        "Skipped login. Run `quack auth login` when ready, then `quack init` again to finish setup.",
+      );
+      return;
+    }
+    const ok = await performLogin();
+    if (!ok) {
+      console.log(
+        "Login failed. Run `quack auth login` to try again, then `quack init` to finish setup.",
+      );
+      return;
+    }
+  }
+
+  // Steps 2 + 3: default model, default agent.
+  const state = readState();
+  if (!force && state.onboarded_model && state.onboarded_agent) {
+    const config = readConfig();
+    const model = config.default_circuit ?? "Auto Route";
+    console.log(
+      `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
+        "Run `quack init --force` to change your defaults.",
+    );
+    return;
+  }
+  await runOnboarding({ force });
 }
 
 // ---------------------------------------------------------------------------
@@ -479,7 +542,12 @@ async function cmdModelsSet(query?: string): Promise<void> {
 // auth commands
 // ---------------------------------------------------------------------------
 
-async function cmdAuthLogin(apiBase?: string): Promise<void> {
+/**
+ * Run the OAuth login flow. Returns true on success; on failure prints
+ * the error, sets the exit code, and returns false. Shared by
+ * `quack auth login` and the `quack init` wizard.
+ */
+async function performLogin(apiBase?: string): Promise<boolean> {
   const controller = new AbortController();
   const onSigint = () => controller.abort();
   process.once("SIGINT", onSigint);
@@ -544,7 +612,7 @@ async function cmdAuthLogin(apiBase?: string): Promise<void> {
     log.success(
       `Logged in to ModelWorks as ${result.username} (role: ${result.role})`,
     );
-    await runOnboarding();
+    return true;
   } catch (err) {
     stopWaiting();
 
@@ -565,10 +633,17 @@ async function cmdAuthLogin(apiBase?: string): Promise<void> {
       log.error((err as Error).message);
       process.exitCode = 1;
     }
+    return false;
   } finally {
     process.removeListener("SIGINT", onSigint);
     stopWaiting();
   }
+}
+
+/** `quack auth login` — log in, then finish setup if it isn't done. */
+async function cmdAuthLogin(apiBase?: string): Promise<void> {
+  const ok = await performLogin(apiBase);
+  if (ok) await runOnboarding();
 }
 
 async function cmdAuthLogout(): Promise<void> {
@@ -658,33 +733,22 @@ async function cmdAgentDescribe(name: string): Promise<void> {
 }
 
 async function cmdAgentSet(name?: string): Promise<void> {
-  if (name) {
-    const agent = getAgent(name);
-    if (!agent) {
-      console.error(`Unknown agent: ${name}`);
-      console.error("Run `quack agent list` to see available agents.");
-      process.exit(1);
-    }
-    const config = ensureProject();
-    config.default_agent = name;
-    writeConfig(config);
-    // An explicit set counts as completing the wizard's agent step.
-    const state = readState();
-    state.onboarded_agent = true;
-    writeState(state);
-    console.log(`Default agent set to ${GREEN}${name}${RESET}.`);
-    return;
-  }
-
-  // No argument: run just the agent step of the wizard.
-  if (process.stdin.isTTY !== true) {
-    console.error(
-      "`quack agent set` needs a name when not interactive.\n" +
-        "Usage: quack agent set <name>  (see `quack agent list`)",
-    );
+  // No argument defaults to opencode — the only supported agent for now.
+  const target = name ?? "opencode";
+  const agent = getAgent(target);
+  if (!agent) {
+    console.error(`Unknown agent: ${target}`);
+    console.error("Run `quack agent list` to see available agents.");
     process.exit(1);
   }
-  await runOnboarding({ force: true, skipModel: true });
+  const config = ensureProject();
+  config.default_agent = target;
+  writeConfig(config);
+  // An explicit set counts as completing the wizard's agent step.
+  const state = readState();
+  state.onboarded_agent = true;
+  writeState(state);
+  console.log(`Default agent set to ${GREEN}${target}${RESET}.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -958,18 +1022,12 @@ function buildCli(): Command {
 
   program
     .command("init")
-    .description("Initialize the global quack config (~/.config/quack/)")
-    .option("--force", "Reset config.json and state.json to defaults")
+    .description(
+      "Run the setup wizard: log in, pick a default model and agent",
+    )
+    .option("--force", "Reset config and re-run all setup steps")
     .action(async (opts) => {
       await cmdInit(opts);
-    });
-
-  program
-    .command("setup")
-    .description("Re-run the setup wizard (default agent + default model)")
-    .action(async () => {
-      requireAuth();
-      await cmdSetup();
     });
 
   // models group

@@ -12,7 +12,6 @@ import {
   buildModelCandidates,
   filterAndRankCandidates,
   fuzzySelect,
-  numberedSelect,
   resolveModelQuery,
 } from "../src/ui/picker.js";
 import type {
@@ -336,8 +335,4 @@ test("resolveModelQuery: none", () => {
 
 test("fuzzySelect: empty candidates resolve to null without touching the TTY", async () => {
   assert.equal(await fuzzySelect([]), null);
-});
-
-test("numberedSelect: empty items resolve to null", async () => {
-  assert.equal(await numberedSelect([]), null);
 });

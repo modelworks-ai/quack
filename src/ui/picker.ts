@@ -241,7 +241,7 @@ export function fuzzySelect(
   const wasRaw = stdin.isRaw ?? false;
   readline.emitKeypressEvents(stdin);
   stdin.setRawMode(true);
-  // A prior readline interface (e.g. numberedSelect) leaves stdin paused
+  // A prior readline interface (e.g. a confirm prompt) leaves stdin paused
   // on close; without an explicit resume no keypress events ever fire.
   stdin.resume();
 
@@ -354,54 +354,4 @@ export function fuzzySelect(
     stdin.on("keypress", onKey);
     render();
   });
-}
-
-// ---------------------------------------------------------------------------
-// Numbered select (simple list, no filtering)
-// ---------------------------------------------------------------------------
-
-export interface NumberedSelectOptions {
-  /** Title printed above the list. */
-  title?: string;
-  /** Question prompt (defaults to `Pick [1-n]: `). */
-  prompt?: string;
-}
-
-/**
- * Numbered list pick: prints `1) label — detail` rows and reads a number.
- * Returns the chosen index, or `null` on an invalid/empty answer.
- * Returns `null` immediately when stdin isn't interactive.
- */
-export async function numberedSelect(
-  items: Array<{ label: string; detail?: string }>,
-  opts: NumberedSelectOptions = {},
-): Promise<number | null> {
-  if (items.length === 0) return null;
-  if (process.stdin.isTTY !== true) return null;
-
-  const readlinePromises = await import("node:readline/promises");
-  const rl = readlinePromises.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-
-  console.log(`\n${opts.title ?? "Pick one:"}\n`);
-  items.forEach((item, i) => {
-    const detail = item.detail ? ` — ${item.detail}` : "";
-    console.log(`  ${i + 1}) ${item.label}${detail}`);
-  });
-  console.log("");
-
-  try {
-    const prompt = opts.prompt ?? `Pick [1-${items.length}]: `;
-    const answer = await rl.question(prompt);
-    const idx = parseInt(answer.trim(), 10) - 1;
-    if (isNaN(idx) || idx < 0 || idx >= items.length) {
-      console.error("Invalid selection.");
-      return null;
-    }
-    return idx;
-  } finally {
-    rl.close();
-  }
 }

@@ -72,8 +72,7 @@ export function initProject(force = false): void {
   fs.mkdirSync(path.join(dir, "runs"), { recursive: true });
 
   if (fs.existsSync(configPath()) && !force) {
-    console.log(`quack is already initialized at ${dir}`);
-    console.log("Run `quack init --force` to reset config and state.");
+    console.log(`Using existing quack config at ${dir}`);
     return;
   }
 

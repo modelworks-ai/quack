@@ -60,24 +60,24 @@ quack models describe c-v9aqpu1yzmqyc99yuuhfb7d4
 
 ## First-run setup
 
-After `quack init`, the first `quack auth login` starts a short setup wizard:
+`quack init` runs the setup wizard:
 
-1. **Default agent** — pick which agent `quack` launches (opencode, opencode-desktop, …)
+1. **Log in** to your ModelWorks account (inline OAuth, skipped when already logged in)
 2. **Default model** — a fuzzy-searchable picker over the live catalog: type to filter by family, vendor, or circuit name, then pick a specific circuit or the recommended **Auto Route** router
+3. **Default agent** — set to `opencode` (the only supported agent for now)
 
-Both choices are saved to the global config (`~/.config/quack/config.json`) and only asked once. To change them later, re-run the wizard with `quack setup`, or set them directly:
+Each step is asked only once (tracked internally, so re-running `quack init` is always safe; `quack init --force` resets and re-asks). To change a default directly:
 
 ```bash
-quack agent set opencode
-quack models set gpt          # exact UID, unique fuzzy match, or interactive pick
+quack agent set [name]                   # defaults to opencode
+quack models set gpt                      # exact UID, unique fuzzy match, or interactive pick
 ```
 
 ## Commands
 
 ```
 quack                                    Launch the default agent (opencode)
-quack init [--force]                     Create/reset the global config home (optional)
-quack setup                              Re-run the setup wizard (agent + model pick)
+quack init [--force]                     Run the setup wizard (login + defaults); --force resets
 
 quack models list [--long] [--refresh]   Models, pricing, latency, speed
 quack models search <query>              Search the bundled manifest
@@ -207,7 +207,7 @@ quack keeps everything in a single global config home — `~/.config/quack/` (XD
 
 Nothing is written to the current working directory — run `quack` from anywhere. `config.json` holds the default agent, `routing_strategy` (default `fastest`), `input_optimizer` (default `none`), and an optional `default_circuit` (circuit UID) for advanced users who want a specific starting model. If `default_circuit` is unset, `quack` starts the manifest's default family router (`Auto Route`). `runs/` contains one JSON file per circuit run — metadata only (run UID, circuit, caller, status, cost, tokens, timing), no request or response bodies.
 
-Bare `quack` auto-creates the config home on first run. `quack init` is optional; use `quack init --force` to reset config and state.
+Bare `quack` auto-creates the config home on first run and works with defaults, but `quack init` is the way to log in and pick your defaults. Use `quack init --force` to reset config and state and re-run the wizard.
 
 ## Configuration
 

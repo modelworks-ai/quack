@@ -2,7 +2,11 @@
  * Tests for the onboarding wizard: step gating via the state.json flags,
  * config/state writes on completion, and the interactive guard.
  *
- * Uses the injected pickers and catalog loader so no TTY, token, or API
+ * The wizard is model-first, agent-last: the model step uses the injected
+ * picker; the agent step has no picker (opencode-only for now) and always
+ * sets `opencode`.
+ *
+ * Uses the injected picker and catalog loader so no TTY, token, or API
  * access is needed.
  *
  * @module
@@ -25,18 +29,6 @@ import type { ModelCandidate } from "../src/ui/picker.js";
 // ---------------------------------------------------------------------------
 // Test helpers
 // ---------------------------------------------------------------------------
-
-/** The wizard's notion of an agent for the picker. */
-interface AgentOption {
-  name: string;
-  description: string;
-}
-
-/** Two installed agents, as PATH detection would report them. */
-const TWO_AGENTS: AgentOption[] = [
-  { name: "opencode", description: "OpenCode in the terminal" },
-  { name: "opencode-desktop", description: "OpenCode on the desktop" },
-];
 
 /**
  * Run `fn` inside a fresh, isolated quack config home (XDG temp dir),
@@ -141,17 +133,15 @@ function wizardCatalog(): Catalog {
   };
 }
 
-/** Pickers that record what was asked and return canned answers. */
+/** Agents as PATH detection would report them (opencode installed). */
+const OPENCODE_INSTALLED = [{ name: "opencode", description: "OpenCode" }];
+
+/** Pickers that record what was asked and return a canned answer. */
 function makePickers(answers: {
-  agent?: string | null;
   model?: (candidates: ModelCandidate[]) => ModelCandidate | null;
 }) {
-  const calls: { agents?: AgentOption[]; candidates?: ModelCandidate[] } = {};
+  const calls: { candidates?: ModelCandidate[] } = {};
   const pickers = {
-    pickAgent: async (agents: AgentOption[]) => {
-      calls.agents = agents;
-      return answers.agent ?? null;
-    },
     pickModel: async (candidates: ModelCandidate[]) => {
       calls.candidates = candidates;
       return answers.model ? answers.model(candidates) : null;
@@ -160,12 +150,9 @@ function makePickers(answers: {
   return { pickers, calls };
 }
 
-/** A picker pair that must never be called (asserts gating). */
+/** A picker that must never be called (asserts gating). */
 function neverPickers() {
   return {
-    pickAgent: async () => {
-      throw new Error("pickAgent must not be called");
-    },
     pickModel: async () => {
       throw new Error("pickModel must not be called");
     },
@@ -180,7 +167,7 @@ test("runOnboarding: no-ops without a TTY", async () => {
   await inConfigHome(async () => {
     await withTty(false, async () => {
       await runOnboarding({
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers: neverPickers(),
       });
@@ -197,27 +184,25 @@ test("runOnboarding: no-ops without a TTY", async () => {
 // Full run
 // ---------------------------------------------------------------------------
 
-test("runOnboarding: fresh run prompts for both and saves", async () => {
+test("runOnboarding: fresh run picks a model and sets opencode as the agent", async () => {
   await inConfigHome(async () => {
     await withTty(true, async () => {
       const { pickers, calls } = makePickers({
-        agent: "opencode-desktop",
         model: (candidates) =>
           candidates.find((c) => c.circuitUid === "c-dsk-flash")!,
       });
 
       await runOnboarding({
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers,
       });
 
-      // Both pickers were consulted.
-      assert.ok(calls.agents);
+      // The model picker was consulted.
       assert.ok(calls.candidates);
 
       const config = readConfig();
-      assert.equal(config.default_agent, "opencode-desktop");
+      assert.equal(config.default_agent, "opencode");
       assert.equal(config.default_circuit, "c-dsk-flash");
 
       const state = readState();
@@ -236,12 +221,11 @@ test("runOnboarding: auto-route pick clears default_circuit but still marks onbo
 
     await withTty(true, async () => {
       const { pickers } = makePickers({
-        agent: "opencode",
         model: (candidates) => candidates[0], // auto-route row
       });
 
       await runOnboarding({
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers,
       });
@@ -254,33 +238,33 @@ test("runOnboarding: auto-route pick clears default_circuit but still marks onbo
   });
 });
 
+test("runOnboarding: opencode is set as the agent even when not detected", async () => {
+  await inConfigHome(async () => {
+    await withTty(true, async () => {
+      const { pickers } = makePickers({
+        model: (candidates) => candidates[0],
+      });
+
+      // PATH detection finds nothing — the wizard still sets opencode
+      // (with an install hint) rather than skipping the step.
+      await runOnboarding({
+        availableAgents: [],
+        loadCatalog: async () => wizardCatalog(),
+        pickers,
+      });
+
+      const config = readConfig();
+      assert.equal(config.default_agent, "opencode");
+      assert.equal(readState().onboarded_agent, true);
+    });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Gating: already onboarded
 // ---------------------------------------------------------------------------
 
 test("runOnboarding: onboarded steps are skipped", async () => {
-  await inConfigHome(async () => {
-    const before = readConfig();
-    before.default_agent = "opencode-desktop";
-    before.default_circuit = "c-gpt-fast";
-    writeConfigFixture(before);
-    writeStateFixture({ onboarded_agent: true, onboarded_model: true });
-
-    await withTty(true, async () => {
-      await runOnboarding({
-        availableAgents: TWO_AGENTS,
-        loadCatalog: async () => wizardCatalog(),
-        pickers: neverPickers(), // would throw if a step ran
-      });
-
-      const config = readConfig();
-      assert.equal(config.default_agent, "opencode-desktop");
-      assert.equal(config.default_circuit, "c-gpt-fast");
-    });
-  });
-});
-
-test("runOnboarding: force re-prompts completed steps", async () => {
   await inConfigHome(async () => {
     const before = readConfig();
     before.default_agent = "opencode";
@@ -289,21 +273,43 @@ test("runOnboarding: force re-prompts completed steps", async () => {
     writeStateFixture({ onboarded_agent: true, onboarded_model: true });
 
     await withTty(true, async () => {
-      const { pickers } = makePickers({
-        agent: "opencode-desktop",
+      await runOnboarding({
+        availableAgents: OPENCODE_INSTALLED,
+        loadCatalog: async () => wizardCatalog(),
+        pickers: neverPickers(), // would throw if a step ran
+      });
+
+      const config = readConfig();
+      assert.equal(config.default_agent, "opencode");
+      assert.equal(config.default_circuit, "c-gpt-fast");
+    });
+  });
+});
+
+test("runOnboarding: force re-runs completed steps", async () => {
+  await inConfigHome(async () => {
+    const before = readConfig();
+    before.default_agent = "opencode";
+    before.default_circuit = "c-gpt-fast";
+    writeConfigFixture(before);
+    writeStateFixture({ onboarded_agent: true, onboarded_model: true });
+
+    await withTty(true, async () => {
+      const { pickers, calls } = makePickers({
         model: (candidates) =>
           candidates.find((c) => c.circuitUid === "c-dsk-flash")!,
       });
 
       await runOnboarding({
         force: true,
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers,
       });
 
+      assert.ok(calls.candidates); // model step re-ran
       const config = readConfig();
-      assert.equal(config.default_agent, "opencode-desktop");
+      assert.equal(config.default_agent, "opencode"); // re-set
       assert.equal(config.default_circuit, "c-dsk-flash");
     });
   });
@@ -311,27 +317,24 @@ test("runOnboarding: force re-prompts completed steps", async () => {
 
 test("runOnboarding: only the incomplete step runs", async () => {
   await inConfigHome(async () => {
-    writeStateFixture({ onboarded_agent: true }); // model step still due
+    writeStateFixture({ onboarded_model: true }); // agent step still due
     const before = readConfig();
-    before.default_agent = "opencode-desktop";
+    before.default_circuit = "c-gpt-fast";
     writeConfigFixture(before);
 
     await withTty(true, async () => {
-      const { pickers, calls } = makePickers({
-        agent: "opencode",
-        model: (candidates) => candidates[0],
-      });
+      const { pickers, calls } = makePickers({ model: () => null });
 
       await runOnboarding({
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers,
       });
 
-      assert.equal(calls.agents, undefined); // agent step skipped
-      assert.ok(calls.candidates); // model step ran
-      assert.equal(readConfig().default_agent, "opencode-desktop"); // untouched
-      assert.equal(readState().onboarded_model, true);
+      assert.equal(calls.candidates, undefined); // model step skipped
+      assert.equal(readConfig().default_agent, "opencode"); // agent step ran
+      assert.equal(readConfig().default_circuit, "c-gpt-fast"); // untouched
+      assert.equal(readState().onboarded_agent, true);
     });
   });
 });
@@ -340,71 +343,38 @@ test("runOnboarding: only the incomplete step runs", async () => {
 // Cancels
 // ---------------------------------------------------------------------------
 
-test("runOnboarding: cancelling the agent pick keeps defaults untouched", async () => {
+test("runOnboarding: cancelling the model pick still runs the agent step", async () => {
   await inConfigHome(async () => {
     await withTty(true, async () => {
-      const { pickers, calls } = makePickers({ agent: null, model: () => null });
-
-      await runOnboarding({ availableAgents: TWO_AGENTS, pickers });
-
-      assert.equal(readConfig().default_agent, undefined); // untouched
-      assert.equal(readState().onboarded_agent, undefined);
-      assert.equal(calls.candidates, undefined); // model step not reached
-    });
-  });
-});
-
-test("runOnboarding: cancelling the model pick keeps default_circuit untouched", async () => {
-  await inConfigHome(async () => {
-    await withTty(true, async () => {
-      const { pickers } = makePickers({ agent: "opencode", model: () => null });
+      const { pickers } = makePickers({ model: () => null });
 
       await runOnboarding({
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers,
       });
 
       const config = readConfig();
-      assert.equal(config.default_agent, "opencode"); // agent was saved
       assert.equal(config.default_circuit, undefined); // untouched
-      assert.equal(readState().onboarded_agent, true);
       assert.equal(readState().onboarded_model, undefined);
+      // The agent step is independent — it still completes.
+      assert.equal(config.default_agent, "opencode");
+      assert.equal(readState().onboarded_agent, true);
     });
   });
 });
 
-// ---------------------------------------------------------------------------
-// Options
-// ---------------------------------------------------------------------------
-
-test("runOnboarding: skipAgent/skipModel do nothing", async () => {
+test("runOnboarding: null catalog skips the model step but sets the agent", async () => {
   await inConfigHome(async () => {
     await withTty(true, async () => {
       await runOnboarding({
-        skipAgent: true,
-        skipModel: true,
-        availableAgents: TWO_AGENTS,
-        loadCatalog: async () => wizardCatalog(),
-        pickers: neverPickers(),
-      });
-
-      assert.equal(readConfig().default_agent, undefined); // untouched
-      assert.equal(readState().onboarded_agent, undefined);
-    });
-  });
-});
-
-test("runOnboarding: null catalog skips the model step gracefully", async () => {
-  await inConfigHome(async () => {
-    await withTty(true, async () => {
-      await runOnboarding({
-        availableAgents: [{ name: "opencode", description: "" }], // 1 agent: auto-picked
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => null,
-        pickers: neverPickers(), // model never asked; agent auto-picked
+        pickers: neverPickers(), // model never asked
       });
 
-      assert.equal(readConfig().default_agent, "opencode");
+      const config = readConfig();
+      assert.equal(config.default_agent, "opencode");
       assert.equal(readState().onboarded_agent, true);
       assert.equal(readState().onboarded_model, undefined);
     });
@@ -419,12 +389,11 @@ test("runOnboarding: model picker sees default-family Auto Route first, then cir
   await inConfigHome(async () => {
     await withTty(true, async () => {
       const { pickers, calls } = makePickers({
-        agent: "opencode",
         model: (candidates) => candidates[0],
       });
 
       await runOnboarding({
-        availableAgents: TWO_AGENTS,
+        availableAgents: OPENCODE_INSTALLED,
         loadCatalog: async () => wizardCatalog(),
         pickers,
       });
