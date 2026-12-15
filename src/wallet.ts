@@ -239,6 +239,7 @@ async function cmdDescribe(uid: string): Promise<void> {
   }
 
   console.log(`Transaction ${tx.uid ?? uid}`);
+  console.log();
   console.log(`  Date        ${fmtTimestamp(tx.created_at)}`);
   console.log(`  Type        ${txTypeLabel(tx.transaction_type)}`);
   console.log(`  Credits     ${formatTxCredits(tx)}`);
@@ -262,11 +263,6 @@ async function cmdDescribe(uid: string): Promise<void> {
   }
   if (tx.tags && tx.tags.length > 0) {
     console.log(`  Tags        ${tx.tags.join(", ")}`);
-  }
-  if (tx.circuit_run_uid) {
-    console.log(
-      `${DIM}Trace this run: quack agent history ${tx.circuit_run_uid}${RESET}`,
-    );
   }
 }
 
