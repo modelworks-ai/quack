@@ -231,7 +231,7 @@ function familyRows(
     0,
   );
   rows.push({
-    model: `* ${family.name}`,
+    model: family.name,
     zdr: zdrStatus === "all" ? "yes" : zdrStatus === "some" ? "mixed" : "no",
     inputPrice: floor ? formatCreditsPerMillion(floor.input) : "—",
     outputPrice: floor ? formatCreditsPerMillion(floor.output) : "—",
@@ -294,10 +294,10 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
   printTable(columns);
   if (!isQuietMode()) {
     console.log(
-      `${C.dim}* Auto Route family row. Pricing is the cheapest available circuit, runs are summed across available circuits, latency and speed are the fastest available circuit.${C.reset}`,
+      `${C.dim}Family rows: price = cheapest available circuit, runs = summed across available circuits, latency/speed = fastest available circuit.${C.reset}`,
     );
     console.log(
-      `${C.dim}ZDR yes = zero data retention, no = data retained, mixed = varies by circuit.${C.reset}`,
+      `${C.dim}ZDR: yes = zero data retention, no = data retained, mixed = varies by circuit.${C.reset}`,
     );
   }
 }
