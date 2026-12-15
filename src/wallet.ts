@@ -251,7 +251,7 @@ async function cmdDescribe(uid: string): Promise<void> {
     console.log(`  Circuit     ${name}${suffix}`);
   }
   if (tx.circuit_version_uid) {
-    console.log(`  Version     ${tx.circuit_version_uid}`);
+    console.log(`  Circuit version ${tx.circuit_version_uid}`);
   }
   if (tx.circuit_run_uid) {
     const state = tx.run_state ? ` (${tx.run_state})` : "";
