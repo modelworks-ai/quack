@@ -58,19 +58,35 @@ To inspect a circuit:
 quack models describe c-v9aqpu1yzmqyc99yuuhfb7d4
 ```
 
+## First-run setup
+
+After `quack init`, the first `quack auth login` starts a short setup wizard:
+
+1. **Default agent** — pick which agent `quack` launches (opencode, opencode-desktop, …)
+2. **Default model** — a fuzzy-searchable picker over the live catalog: type to filter by family, vendor, or circuit name, then pick a specific circuit or the recommended **Auto Route** router
+
+Both choices are saved to the global config (`~/.config/quack/config.json`) and only asked once. To change them later, re-run the wizard with `quack setup`, or set them directly:
+
+```bash
+quack agent set opencode
+quack models set gpt          # exact UID, unique fuzzy match, or interactive pick
+```
+
 ## Commands
 
 ```
 quack                                    Launch the default agent (opencode)
 quack init [--force]                     Create/reset the global config home (optional)
+quack setup                              Re-run the setup wizard (agent + model pick)
 
 quack models list [--long] [--refresh]   Models, pricing, latency, speed
 quack models search <query>              Search the bundled manifest
 quack models describe <circuit_uid>      Show details for a circuit
+quack models set [query]                 Set the default model (no arg → interactive picker)
 
 quack agent list                         List available agents
 quack agent describe <name>              Show agent details
-quack agent set <name>                   Set the default agent
+quack agent set [name]                   Set the default agent (no arg → interactive pick)
 quack agent opencode [args]              Start proxy + launch OpenCode
 quack agent opencode --print             Show injected config, don't launch
 quack agent opencode-desktop             Launch OpenCode Desktop with models

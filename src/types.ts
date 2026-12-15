@@ -179,6 +179,18 @@ export interface QuackConfig {
 export interface QuackState {
   /** Last agent successfully launched by bare `quack`. */
   last_agent?: string;
+  /**
+   * True once the user has completed the agent step of onboarding (or
+   * `agent set`). Without it a fresh config (default_agent already
+   * "opencode") would make the wizard's agent step a silent no-op.
+   */
+  onboarded_agent?: boolean;
+  /**
+   * True once the user has completed the model step of onboarding (or
+   * `models set`). Distinguishes "picked Auto Route" (no default_circuit)
+   * from "never asked", so re-login doesn't re-prompt.
+   */
+  onboarded_model?: boolean;
 }
 
 // ---------------------------------------------------------------------------

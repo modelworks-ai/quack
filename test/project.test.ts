@@ -39,13 +39,14 @@ test("initProject: creates config, state, and runs/ in the config home", () => {
   }
 });
 
-test("initProject: config has version and default_agent, no circuits", () => {
+test("initProject: config has version and routing defaults, no circuits", () => {
   const { cleanup } = withTempConfigHome();
   try {
     initProject();
     const config = readConfig();
     assert.equal(config.version, 1);
-    assert.equal(config.default_agent, "opencode");
+    // default_agent is omitted until picked (onboarding wizard or agent set).
+    assert.equal(config.default_agent, undefined);
     assert.equal(config.routing_strategy, "fastest");
     assert.equal(config.input_optimizer, "none");
     assert.equal(config.default_circuit, undefined);
@@ -104,7 +105,8 @@ test("ensureProject: auto-creates config and state with defaults", () => {
   try {
     const config = ensureProject();
     assert.equal(config.version, 1);
-    assert.equal(config.default_agent, "opencode");
+    // default_agent is omitted until picked (onboarding wizard or agent set).
+    assert.equal(config.default_agent, undefined);
     assert.ok(fs.existsSync(configPath()));
     assert.ok(fs.existsSync(statePath()));
   } finally {
@@ -134,7 +136,8 @@ test("readConfig: returns defaults when config.json is missing", () => {
   try {
     const config = readConfig();
     assert.equal(config.version, 1);
-    assert.equal(config.default_agent, "opencode");
+    // default_agent is omitted until picked — readConfig keeps it unset.
+    assert.equal(config.default_agent, undefined);
   } finally {
     cleanup();
   }

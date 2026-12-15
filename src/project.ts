@@ -34,7 +34,8 @@ export function statePath(): string {
 function emptyConfig(): QuackConfig {
   return {
     version: 1,
-    default_agent: "opencode",
+    // Omitted means "unpicked" — the onboarding wizard sets it, and
+    // `resolveAgent` falls back to the single installed agent (or prompts).
     routing_strategy: "fastest",
     input_optimizer: "none",
   };

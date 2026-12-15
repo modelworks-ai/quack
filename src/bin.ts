@@ -40,6 +40,14 @@ import {
   writeConfig,
   writeState,
 } from "./project.js";
+import { runOnboarding } from "./onboarding.js";
+import {
+  buildModelCandidates,
+  fuzzySelect,
+  resolveModelQuery,
+  type ModelCandidate,
+} from "./ui/picker.js";
+import { withSpinner } from "./spinner.js";
 import {
   getAgent,
   isAgentAvailable,
@@ -184,6 +192,17 @@ async function requireToken(): Promise<string> {
 
 async function cmdInit(opts: { force?: boolean }): Promise<void> {
   initProject(opts.force ?? false);
+  if (loadCredentials()) {
+    await runOnboarding({ force: opts.force ?? false });
+  } else {
+    console.log(
+      "Next: `quack auth login` to connect your ModelWorks account.",
+    );
+  }
+}
+
+async function cmdSetup(): Promise<void> {
+  await runOnboarding({ force: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -297,22 +316,6 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
   printTable(columns);
 }
 
-/** Run a slow operation with a stderr spinner (TTY only). */
-async function withSpinner<T>(
-  text: string,
-  fn: () => Promise<T>,
-): Promise<T> {
-  // Some PTY wrappers report a TTY with zero columns; ora's line-wrapping
-  // then degenerates into an unbounded clear-line loop.
-  if (!process.stderr.isTTY || !process.stderr.columns) return fn();
-  const spinner = ora({ text, stream: process.stderr, discardStdin: false });
-  spinner.start();
-  try {
-    return await fn();
-  } finally {
-    spinner.stop();
-  }
-}
 
 async function cmdModelsList(opts: {
   long?: boolean;
@@ -406,6 +409,72 @@ async function cmdModelsDescribe(
   console.log(description);
 }
 
+async function cmdModelsSet(query?: string): Promise<void> {
+  const token = await requireToken();
+  const catalog = await withSpinner("Fetching model catalog…", () =>
+    loadCatalog({ apiBase: effectiveApiBase(), token }),
+  );
+  const candidates = buildModelCandidates(catalog);
+  if (candidates.length === 0) {
+    console.error("No available models in the catalog.");
+    process.exit(1);
+  }
+
+  let picked: ModelCandidate | null = null;
+  if (query) {
+    const resolution = resolveModelQuery(candidates, query);
+    if (resolution.kind === "unique") {
+      picked = resolution.candidate;
+    } else if (resolution.kind === "ambiguous") {
+      if (process.stdin.isTTY !== true) {
+        console.error(
+          `Query '${query}' matches ${resolution.matches.length} models; pass the exact circuit UID.`,
+        );
+        process.exit(1);
+      }
+      picked = await fuzzySelect(resolution.matches, {
+        title: `Multiple matches for '${query}'`,
+        maxVisible: 10,
+      });
+    } else {
+      console.error(`No models match '${query}'.`);
+      console.error("Run `quack models list` to see all models.");
+      process.exit(1);
+    }
+  } else {
+    if (process.stdin.isTTY !== true) {
+      console.error(
+        "`quack models set` needs a query when not interactive.\n" +
+          "Usage: quack models set <model | family | circuit-uid>",
+      );
+      process.exit(1);
+    }
+    picked = await fuzzySelect(candidates, {
+      title: "Pick your default model",
+      maxVisible: 10,
+    });
+  }
+
+  if (!picked) process.exit(1);
+
+  const config = readConfig();
+  if (picked.kind === "auto-route") {
+    delete config.default_circuit;
+    console.log(
+      `Default model set to ${GREEN}${picked.familyName} (Auto Route)${RESET}.`,
+    );
+  } else {
+    config.default_circuit = picked.circuitUid!;
+    console.log(
+      `Default model set to ${GREEN}${picked.label}${RESET} (${picked.circuitUid}).`,
+    );
+  }
+  writeConfig(config);
+  const state = readState();
+  state.onboarded_model = true;
+  writeState(state);
+}
+
 // ---------------------------------------------------------------------------
 // auth commands
 // ---------------------------------------------------------------------------
@@ -475,6 +544,7 @@ async function cmdAuthLogin(apiBase?: string): Promise<void> {
     log.success(
       `Logged in to ModelWorks as ${result.username} (role: ${result.role})`,
     );
+    await runOnboarding();
   } catch (err) {
     stopWaiting();
 
@@ -587,17 +657,34 @@ async function cmdAgentDescribe(name: string): Promise<void> {
   }
 }
 
-async function cmdAgentSet(name: string): Promise<void> {
-  const agent = getAgent(name);
-  if (!agent) {
-    console.error(`Unknown agent: ${name}`);
-    console.error("Run `quack agent list` to see available agents.");
+async function cmdAgentSet(name?: string): Promise<void> {
+  if (name) {
+    const agent = getAgent(name);
+    if (!agent) {
+      console.error(`Unknown agent: ${name}`);
+      console.error("Run `quack agent list` to see available agents.");
+      process.exit(1);
+    }
+    const config = ensureProject();
+    config.default_agent = name;
+    writeConfig(config);
+    // An explicit set counts as completing the wizard's agent step.
+    const state = readState();
+    state.onboarded_agent = true;
+    writeState(state);
+    console.log(`Default agent set to ${GREEN}${name}${RESET}.`);
+    return;
+  }
+
+  // No argument: run just the agent step of the wizard.
+  if (process.stdin.isTTY !== true) {
+    console.error(
+      "`quack agent set` needs a name when not interactive.\n" +
+        "Usage: quack agent set <name>  (see `quack agent list`)",
+    );
     process.exit(1);
   }
-  const config = ensureProject();
-  config.default_agent = name;
-  writeConfig(config);
-  console.log(`Default agent set to ${GREEN}${name}${RESET}.`);
+  await runOnboarding({ force: true, skipModel: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -874,8 +961,15 @@ function buildCli(): Command {
     .description("Initialize the global quack config (~/.config/quack/)")
     .option("--force", "Reset config.json and state.json to defaults")
     .action(async (opts) => {
-      requireAuth();
       await cmdInit(opts);
+    });
+
+  program
+    .command("setup")
+    .description("Re-run the setup wizard (default agent + default model)")
+    .action(async () => {
+      requireAuth();
+      await cmdSetup();
     });
 
   // models group
@@ -910,6 +1004,14 @@ function buildCli(): Command {
       await cmdModelsDescribe(circuitUid, opts);
     });
 
+  models
+    .command("set [query]")
+    .description("Set the default model (no query = interactive picker)")
+    .action(async (query: string | undefined) => {
+      requireAuth();
+      await cmdModelsSet(query);
+    });
+
   // agent group
   const agent = program
     .command("agent")
@@ -930,9 +1032,9 @@ function buildCli(): Command {
     });
 
   agent
-    .command("set <name>")
-    .description("Set the default agent (written to ~/.config/quack/config.json)")
-    .action(async (name) => {
+    .command("set [name]")
+    .description("Set the default agent (no name = interactive pick)")
+    .action(async (name?: string) => {
       await cmdAgentSet(name);
     });
 
