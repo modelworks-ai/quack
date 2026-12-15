@@ -77,7 +77,7 @@ quack models set gpt                      # exact UID, unique fuzzy match, or in
 
 ```
 quack                                    Launch the default agent (opencode)
-quack init [--force]                     Run the setup wizard (login + defaults); --force resets
+quack init [--force]                     Run the setup wizard (login + wallet check + defaults); --force resets
 
 quack models list [--long] [--refresh]   Models, pricing, latency, speed
 quack models search <query>              Search the bundled manifest
@@ -98,6 +98,12 @@ quack agent history --circuit <uid>      Filter by circuit UID
 quack auth login                         OAuth flow → store credentials
 quack auth logout                        Revoke + delete credentials
 quack auth status                        Show current user
+
+quack wallet [balance]                   Wallet balance (credits, overage, earnings)
+quack wallet transactions [list]         Transaction history
+         [--page N] [--limit N] [--type CREDIT|DEBIT]
+quack wallet reload [product_id]         Buy a credit pack — saved card, or Stripe
+                                         checkout in your browser
 
 quack --help | -h
 quack --version | -v

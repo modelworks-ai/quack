@@ -106,6 +106,63 @@ export async function apiGet<T>(
   return unwrap<T>(await res.json());
 }
 
+/** The full API envelope, for endpoints where `meta` matters (paging). */
+export interface ApiEnvelope<T> {
+  status: string;
+  status_code: number;
+  payload: T;
+  meta?: unknown;
+}
+
+/** Pagination block returned alongside list payloads. */
+export interface ApiPaginationMeta {
+  total_count?: number;
+  limit?: number;
+  page?: number;
+}
+
+/** GET a JSON API endpoint and return the full envelope (payload + meta). */
+export async function apiGetEnvelope<T>(
+  apiBase: string,
+  path: string,
+  token: string,
+): Promise<ApiEnvelope<T>> {
+  const res = await fetch(`${apiBase.replace(/\/$/, "")}${path}`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new HttpError(res.status, res.statusText, text);
+  }
+  const body = (await res.json()) as ApiEnvelope<T>;
+  if (body && body.status === "error") {
+    throw new Error(`API error: ${JSON.stringify(body)}`);
+  }
+  return body;
+}
+
+/** POST JSON to an API endpoint and return its unwrapped payload. */
+export async function apiPost<T>(
+  apiBase: string,
+  path: string,
+  token: string,
+  body?: unknown,
+): Promise<T> {
+  const res = await fetch(`${apiBase.replace(/\/$/, "")}${path}`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new HttpError(res.status, res.statusText, text);
+  }
+  return unwrap<T>(await res.json());
+}
+
 export function getCircuit(
   apiBase: string,
   token: string,
@@ -177,4 +234,146 @@ export function findPublicSseAdaptor(adaptors: ApiAdaptor[]): string | null {
     (a) => a.adapter_type === "OPEN_AI_SSE" && a.user_uid === null,
   );
   return found?.uid ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Wallet
+// ---------------------------------------------------------------------------
+
+/**
+ * Wallet row from `GET /api/user/wallet`. The server sends Decimal fields
+ * as either strings or numbers depending on the serializer, so accept both.
+ */
+export interface ApiWallet {
+  credits: number | string;
+  overrage?: number | string;
+  earnings?: number | string;
+}
+
+/** Enriched wallet-transaction row. */
+export interface ApiWalletTransaction {
+  uid?: string;
+  description?: string;
+  transaction_type?: string;
+  credits: number | string;
+  circuit_uid?: string | null;
+  run_state?: string | null;
+  tags?: string[];
+  created_at?: string;
+}
+
+/** Saved payment method. */
+export interface ApiPaymentMethod {
+  uid: string;
+  payment_type?: string;
+  card_brand?: string | null;
+  card_last4?: string | null;
+  card_exp_month?: number | null;
+  card_exp_year?: number | null;
+  is_default?: boolean;
+  created_at?: string;
+}
+
+/** Credit pack for sale. `product_id` is the Stripe product uid (prod_…). */
+export interface ApiCreditPack {
+  product_id: string;
+  price_id?: string;
+  amount_cents: number;
+  currency?: string;
+  credits: number | string;
+  base_price_cents?: number;
+  surcharge_cents?: number;
+}
+
+/** Result of headless `POST /api/wallets/buy-credits`. */
+export interface ApiBuyCreditsResult {
+  message?: string;
+  credits?: number | string;
+  credits_granted?: number | string;
+  bonus_granted?: number | string;
+}
+
+/** Result of `POST /api/wallets/charges/crypto` (Stripe checkout session). */
+export interface ApiCryptoCharge {
+  stripe_session_uid?: string;
+  redirect_url?: string | null;
+}
+
+/** Fetch the user's wallet. A 404 means no wallet row yet — 0 credits. */
+export async function getWallet(
+  apiBase: string,
+  token: string,
+): Promise<ApiWallet | null> {
+  try {
+    return await apiGet<ApiWallet>(apiBase, "/api/user/wallet", token);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** Page through wallet transactions, optionally filtered by type. */
+export async function getWalletTransactions(
+  apiBase: string,
+  token: string,
+  opts: { page?: number; limit?: number; transaction_type?: string } = {},
+): Promise<{ transactions: ApiWalletTransaction[]; meta: ApiPaginationMeta }> {
+  const params = new URLSearchParams();
+  if (opts.page !== undefined) params.set("page", String(opts.page));
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts.transaction_type !== undefined) {
+    params.set("transaction_type", opts.transaction_type);
+  }
+  const qs = params.toString();
+  const path = qs ? `/api/wallets/transactions?${qs}` : "/api/wallets/transactions";
+  const envelope = await apiGetEnvelope<ApiWalletTransaction[]>(
+    apiBase,
+    path,
+    token,
+  );
+  return {
+    transactions: envelope.payload ?? [],
+    meta: (envelope.meta as ApiPaginationMeta | undefined) ?? {},
+  };
+}
+
+/** List the user's saved payment methods. */
+export function getPaymentMethods(
+  apiBase: string,
+  token: string,
+): Promise<ApiPaymentMethod[]> {
+  return apiGet<ApiPaymentMethod[]>(apiBase, "/api/wallets/payment-methods", token);
+}
+
+/** List the credit packs available for purchase. */
+export function getCreditPacks(
+  apiBase: string,
+  token: string,
+): Promise<ApiCreditPack[]> {
+  return apiGet<ApiCreditPack[]>(apiBase, "/api/wallets/buy-credits", token);
+}
+
+/** Charge the saved default card for a credit pack. */
+export function buyCredits(
+  apiBase: string,
+  token: string,
+  product_id: string,
+): Promise<ApiBuyCreditsResult> {
+  return apiPost<ApiBuyCreditsResult>(apiBase, "/api/wallets/buy-credits", token, {
+    product_id,
+  });
+}
+
+/** Create a Stripe checkout session for a credit pack (browser fallback). */
+export function createCryptoCharge(
+  apiBase: string,
+  token: string,
+  stripe_product_uid: string,
+): Promise<ApiCryptoCharge> {
+  return apiPost<ApiCryptoCharge>(
+    apiBase,
+    "/api/wallets/charges/crypto",
+    token,
+    { stripe_product_uid },
+  );
 }

@@ -275,12 +275,30 @@ export async function getValidAccessToken(): Promise<string | null> {
   return creds.access_token;
 }
 
+/**
+ * Return a valid access token, or exit with a friendly message.
+ *
+ * Shared gate for commands that call the API directly.
+ */
+export async function requireToken(): Promise<string> {
+  const token = await getValidAccessToken();
+  if (!token) {
+    if (loadCredentials()) {
+      console.error("Session expired. Run `quack auth login` again.");
+    } else {
+      console.error("Not logged in. Run `quack auth login` first.");
+    }
+    process.exit(1);
+  }
+  return token;
+}
+
 // ---------------------------------------------------------------------------
 // Browser open (cross-platform)
 // ---------------------------------------------------------------------------
 
 /** Open a URL in the user's default browser. Best-effort, never throws. */
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const cmd =
     process.platform === "darwin"
       ? "open"

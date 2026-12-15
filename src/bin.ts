@@ -13,10 +13,10 @@ import {
   LoginCancelledError,
   LoginTimeoutError,
   getApiBase,
-  getValidAccessToken,
   loadCredentials,
   login,
   logout,
+  requireToken,
 } from "./auth.js";
 import { log } from "./log.js";
 import {
@@ -49,6 +49,9 @@ import {
 } from "./ui/picker.js";
 import { withSpinner } from "./spinner.js";
 import { printBanner, printStepDone } from "./ui/banner.js";
+import { printTable, stripAnsi, type TableColumn } from "./ui/table.js";
+import { confirm } from "./ui/confirm.js";
+import { registerWalletCommand, walletCheckStep } from "./wallet.js";
 import {
   getAgent,
   isAgentAvailable,
@@ -70,96 +73,6 @@ const YELLOW = "\x1b[33m";
 const DIM = "\x1b[2m";
 const RESET = "\x1b[0m";
 
-/** Strip ANSI escape codes to measure the visible text length. */
-function stripAnsi(s: string): string {
-  // eslint-disable-next-line no-control-regex
-  return s.replace(/\x1b\[[0-9;]*m/g, "");
-}
-
-// ---------------------------------------------------------------------------
-// Table printing helper — dynamic column widths based on terminal width
-// ---------------------------------------------------------------------------
-
-export interface TableColumn {
-  header: string;
-  values: string[];
-  truncatable?: boolean;
-  minWidth?: number;
-}
-
-/** Print a formatted table with dynamic column widths that fit the terminal. */
-export function printTable(columns: TableColumn[]): void {
-  const termWidth = process.stdout.columns ?? 80;
-  const gap = 2;
-  const numCols = columns.length;
-  const totalGap = (numCols - 1) * gap;
-
-  const naturalWidths = columns.map((col) => {
-    const valMax =
-      col.values.length > 0
-        ? Math.max(...col.values.map((v) => stripAnsi(v).length))
-        : 0;
-    return Math.max(col.header.length, valMax);
-  });
-
-  const totalNatural = naturalWidths.reduce((a, b) => a + b, 0) + totalGap;
-  const widths = [...naturalWidths];
-
-  if (totalNatural > termWidth) {
-    let deficit = totalNatural - termWidth;
-    const truncatableIndices = columns
-      .map((c, i) => (c.truncatable ? i : -1))
-      .filter((i) => i >= 0)
-      .reverse();
-
-    for (const idx of truncatableIndices) {
-      if (deficit <= 0) break;
-      const minW = columns[idx].minWidth ?? 10;
-      const available = widths[idx] - minW;
-      if (available > 0) {
-        const shrink = Math.min(available, deficit);
-        widths[idx] -= shrink;
-        deficit -= shrink;
-      }
-    }
-  }
-
-  const truncate = (s: string, maxLen: number): string => {
-    const plain = stripAnsi(s);
-    if (plain.length <= maxLen) return s;
-    const cut = maxLen - 1;
-    return plain.slice(0, cut) + "…";
-  };
-
-  const headerRow = columns
-    .map((col, i) => {
-      const w = widths[i];
-      return stripAnsi(col.header).length > w
-        ? truncate(col.header, w).padEnd(w)
-        : col.header.padEnd(w);
-    })
-    .join("  ");
-
-  const separator = widths.map((w) => "─".repeat(w)).join("  ");
-
-  console.log(headerRow);
-  console.log(separator);
-
-  const numRows = Math.max(...columns.map((c) => c.values.length));
-  for (let row = 0; row < numRows; row++) {
-    const cells = columns.map((col, i) => {
-      const w = widths[i];
-      const val = col.values[row] ?? "";
-      const plainLen = stripAnsi(val).length;
-      if (plainLen > w) {
-        return truncate(val, w).padEnd(w);
-      }
-      return val + " ".repeat(w - plainLen);
-    });
-    console.log(cells.join("  "));
-  }
-}
-
 /** Resolve the effective API base from env or stored credentials. */
 function effectiveApiBase(): string {
   return getApiBase(loadCredentials());
@@ -173,38 +86,9 @@ function requireAuth(): void {
   }
 }
 
-/** Return a valid access token, or exit with a friendly message. */
-async function requireToken(): Promise<string> {
-  const token = await getValidAccessToken();
-  if (!token) {
-    if (loadCredentials()) {
-      console.error("Session expired. Run `quack auth login` again.");
-    } else {
-      console.error("Not logged in. Run `quack auth login` first.");
-    }
-    process.exit(1);
-  }
-  return token;
-}
-
 // ---------------------------------------------------------------------------
 // init
 // ---------------------------------------------------------------------------
-
-/** Ask a yes/no question on the terminal. Returns the answer. */
-async function confirm(question: string): Promise<boolean> {
-  const readline = await import("node:readline/promises");
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-  try {
-    const answer = (await rl.question(`${question} (y/n): `)).trim().toLowerCase();
-    return answer === "y" || answer === "yes";
-  } finally {
-    rl.close();
-  }
-}
 
 /**
  * `quack init` — the setup wizard. One command, three steps:
@@ -246,6 +130,7 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
     printStepDone("Log in to ModelWorks", "already connected");
     printStepDone(`Pick a default model — ${model}`);
     printStepDone(`Set the default agent — ${config.default_agent ?? "(none)"}`);
+    await walletCheckStep();
     console.log();
     console.log(
       `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
@@ -276,7 +161,10 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
     printStepDone("Log in to ModelWorks");
   }
 
-  // Steps 2 + 3: default model, default agent.
+  // Step 2: verify the wallet has credits (routing fails on an empty wallet).
+  await walletCheckStep();
+
+  // Steps 3 + 4: default model, default agent.
   await runOnboarding({ force });
 
   const after = readState();
@@ -1040,7 +928,7 @@ function buildCli(): Command {
   program
     .command("init")
     .description(
-      "Run the setup wizard: log in, pick a default model and agent",
+      "Run the setup wizard: log in, verify your wallet, pick a default model and agent",
     )
     .option("--force", "Reset config and re-run all setup steps")
     .action(async (opts) => {
@@ -1168,6 +1056,9 @@ function buildCli(): Command {
     .action(async () => {
       await cmdAuthStatus();
     });
+
+  // wallet group (balance / transactions / reload)
+  registerWalletCommand(program);
 
   // Bare `quack` — launch the default agent.
   program.action(async (opts) => {
