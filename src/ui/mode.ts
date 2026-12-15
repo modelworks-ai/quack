@@ -35,7 +35,7 @@ export function isJsonMode(): boolean {
   return flags.json;
 }
 
-/** `--quiet` — suppress hint lines and footnotes (data stays). */
+/** `--quiet` — suppress hint lines (data stays). */
 export function isQuietMode(): boolean {
   return flags.quiet;
 }

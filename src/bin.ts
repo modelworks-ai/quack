@@ -292,15 +292,17 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
     { header: "Speed", values: rows.map((r) => r.speed) },
   ];
   printTable(columns);
-  if (!isQuietMode()) {
-    console.log(
-      `${C.dim}Family rows: price = cheapest available circuit, runs = summed across available circuits, latency/speed = fastest available circuit.${C.reset}`,
-    );
-    console.log(
-      `${C.dim}ZDR: yes = zero data retention, no = data retained, mixed = varies by circuit.${C.reset}`,
-    );
-  }
 }
+
+/**
+ * Column legend for the models list/search tables. Lives in `--help`, not in
+ * the command output — gh's split: data on run, explanations in help.
+ */
+const MODELS_TABLE_LEGEND = [
+  "Family rows aggregate their circuits: price = cheapest available circuit,",
+  "runs = summed, latency/speed = fastest.",
+  "ZDR: yes = zero data retention, no = data retained, mixed = varies by circuit.",
+].join("\n");
 
 
 async function cmdModelsList(opts: {
@@ -980,7 +982,7 @@ function buildCli(): Command {
     .version(BUILD_ID, "-v, --version")
     .option("--api-base <url>", "Override API base URL")
     .option("--json", "Output raw JSON (list/search/history/wallet commands)")
-    .option("--quiet", "Suppress hint lines and footnotes")
+    .option("--quiet", "Suppress hint lines")
     .option("--yes", "Assume yes at confirmation prompts")
     .option("--verbose", "Verbose output (proxy request logging)")
     .option(
@@ -1012,6 +1014,7 @@ function buildCli(): Command {
     .description("List models, pricing, latency, and speed")
     .option("-l, --long", "Show full model names")
     .option("--refresh", "Bypass the catalog cache")
+    .addHelpText("after", `\n${MODELS_TABLE_LEGEND}`)
     .action(async (opts) => {
       requireAuth();
       await cmdModelsList(opts);
@@ -1022,6 +1025,7 @@ function buildCli(): Command {
     .description("Search the model catalog")
     .option("-l, --long", "Show full model names")
     .option("--refresh", "Bypass the catalog cache")
+    .addHelpText("after", `\n${MODELS_TABLE_LEGEND}`)
     .action(async (query, opts) => {
       requireAuth();
       await cmdModelsSearch(query, opts);
