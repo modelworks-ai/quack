@@ -13,14 +13,14 @@ import {
   configPath,
   ensureProject,
   initProject,
-  quackDir,
+  xrouterDir,
   readConfig,
   readState,
   statePath,
   writeConfig,
   writeState,
 } from "../src/project.js";
-import { withQuackConfigHome, withTempConfigHome } from "./helpers.js";
+import { withXrouterConfigHome, withTempConfigHome } from "./helpers.js";
 
 // ---------------------------------------------------------------------------
 // initProject
@@ -30,10 +30,10 @@ test("initProject: creates config, state, and runs/ in the config home", () => {
   const { dir, cleanup } = withTempConfigHome();
   try {
     initProject();
-    assert.equal(quackDir(), path.join(dir, "quack"));
+    assert.equal(xrouterDir(), path.join(dir, "xrouter"));
     assert.ok(fs.existsSync(configPath()));
     assert.ok(fs.existsSync(statePath()));
-    assert.ok(fs.existsSync(path.join(quackDir(), "runs")));
+    assert.ok(fs.existsSync(path.join(xrouterDir(), "runs")));
   } finally {
     cleanup();
   }
@@ -115,7 +115,7 @@ test("ensureProject: auto-creates config and state with defaults", () => {
 });
 
 test("ensureProject: keeps an existing config", () => {
-  const { cleanup } = withQuackConfigHome({
+  const { cleanup } = withXrouterConfigHome({
     version: 1,
     default_agent: "opencode-desktop",
   });
@@ -144,7 +144,7 @@ test("readConfig: returns defaults when config.json is missing", () => {
 });
 
 test("readConfig: drops legacy circuits arrays", () => {
-  const { cleanup } = withQuackConfigHome({
+  const { cleanup } = withXrouterConfigHome({
     version: 1,
     default_agent: "opencode",
     routing_strategy: "fastest",

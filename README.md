@@ -1,10 +1,10 @@
-# @modelworks/quack
+# @modelworks/xrouter
 
-Launch AI coding agents with [ModelWorks](https://modelworks.ai) circuits as model providers — with OAuth login, a local auth-injecting proxy, a bundled model catalog, family routing, and run history.
+Route direct to high-performance datacenters via [ModelWorks](https://modelworks.ai) — with OAuth login, a local auth-injecting proxy, a bundled model catalog, family routing, and run history.
 
 ## What it does
 
-quack connects [ModelWorks](https://modelworks.ai) circuits to AI coding agents like [OpenCode](https://opencode.ai). It:
+xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agents like [OpenCode](https://opencode.ai). It:
 
 - **Authenticates** via OAuth (browser-based login to your ModelWorks account)
 - **Bundles a catalog** of models and circuits — no per-project setup required
@@ -18,7 +18,7 @@ quack connects [ModelWorks](https://modelworks.ai) circuits to AI coding agents 
 **npm:**
 
 ```bash
-npm i -g @modelworks/quack
+npm i -g @modelworks/xrouter
 ```
 
 Requires Node 18+.
@@ -29,17 +29,17 @@ Requires Node 18+.
 curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash
 ```
 
-Downloads quack to `~/.quack/`. If Node 18+ isn't installed, the script automatically downloads a bundled Node binary.
+Downloads xrouter to `~/.xrouter/`. If Node 18+ isn't installed, the script automatically downloads a bundled Node binary.
 
 ## Quick start
 
 ```bash
 # 1. Log in (opens browser for OAuth)
-quack auth login
+xrouter auth login
 
 # 2. Launch OpenCode (auto-creates the global config home on first run)
 cd my-project
-quack
+xrouter
 ```
 
 In OpenCode, run `/models`. Under the **ModelWorks** provider you'll see:
@@ -55,75 +55,75 @@ In OpenCode, run `/models`. Under the **ModelWorks** provider you'll see:
 To inspect a circuit:
 
 ```bash
-quack models describe c-v9aqpu1yzmqyc99yuuhfb7d4
+xrouter models describe c-v9aqpu1yzmqyc99yuuhfb7d4
 ```
 
 ## First-run setup
 
-`quack init` runs the setup wizard:
+`xrouter init` runs the setup wizard:
 
 1. **Log in** to your ModelWorks account (inline OAuth, skipped when already logged in)
 2. **Default model** — a fuzzy-searchable picker over the live catalog: type to filter by family, vendor, or circuit name, then pick a specific circuit or the recommended **Auto Route** router
 3. **Default agent** — set to `opencode` (the only supported agent for now)
 
-Each step is asked only once (tracked internally, so re-running `quack init` is always safe; `quack init --force` resets and re-asks). To change a default directly:
+Each step is asked only once (tracked internally, so re-running `xrouter init` is always safe; `xrouter init --force` resets and re-asks). To change a default directly:
 
 ```bash
-quack agent set [name]                   # defaults to opencode
-quack models set gpt                      # exact UID, unique fuzzy match, or interactive pick
+xrouter agent set [name]                   # defaults to opencode
+xrouter models set gpt                      # exact UID, unique fuzzy match, or interactive pick
 ```
 
 ## Commands
 
 ```
-quack                                    Launch the default agent (opencode)
-quack init [--force]                     Run the setup wizard (login + wallet check + defaults); --force resets
+xrouter                                    Launch the default agent (opencode)
+xrouter init [--force]                     Run the setup wizard (login + wallet check + defaults); --force resets
 
-quack models list [--long] [--refresh]   Models, pricing, latency, speed
-quack models search <query> [--refresh]  Search the model catalog
-quack models describe <circuit_uid>      Show details for a circuit
-quack models set [query]                 Set the default model (no arg → interactive picker)
+xrouter models list [--long] [--refresh]   Models, pricing, latency, speed
+xrouter models search <query> [--refresh]  Search the model catalog
+xrouter models describe <circuit_uid>      Show details for a circuit
+xrouter models set [query]                 Set the default model (no arg → interactive picker)
 
-quack agent list                         List available agents
-quack agent describe <name>              Show agent details
-quack agent set [name]                   Set the default agent (no arg → interactive pick)
-quack agent opencode [args]              Start proxy + launch OpenCode
-quack agent opencode --print             Show injected config, don't launch
-quack agent opencode-desktop             Launch OpenCode Desktop with models
-quack agent opencode-desktop --print     Show injected config, don't launch
-quack agent history [run-uid]            Show run history
-quack agent history --user <name>        Filter by caller username
-quack agent history --circuit <uid>      Filter by circuit UID
+xrouter agent list                         List available agents
+xrouter agent describe <name>              Show agent details
+xrouter agent set [name]                   Set the default agent (no arg → interactive pick)
+xrouter agent opencode [args]              Start proxy + launch OpenCode
+xrouter agent opencode --print             Show injected config, don't launch
+xrouter agent opencode-desktop             Launch OpenCode Desktop with models
+xrouter agent opencode-desktop --print     Show injected config, don't launch
+xrouter agent history [run-uid]            Show run history
+xrouter agent history --user <name>        Filter by caller username
+xrouter agent history --circuit <uid>      Filter by circuit UID
 
-quack auth login                         OAuth flow → store credentials
-quack auth logout                        Revoke + delete credentials
-quack auth status                        Show current user
+xrouter auth login                         OAuth flow → store credentials
+xrouter auth logout                        Revoke + delete credentials
+xrouter auth status                        Show current user
 
-quack wallet [balance]                   Wallet balance (credits, overage, earnings)
-quack wallet transactions [list]         Transaction history (date, txn id, type, credits)
+xrouter wallet [balance]                   Wallet balance (credits, overage, earnings)
+xrouter wallet transactions [list]         Transaction history (date, txn id, type, credits)
          [--page N] [--limit N] [--type CREDIT|DEBIT]
-quack wallet transactions describe <id>  Full detail for one transaction, including the
+xrouter wallet transactions describe <id>  Full detail for one transaction, including the
                                          circuit and run behind a deduction
-quack wallet reload [product_id]         Buy a credit pack — saved card, or Stripe
+xrouter wallet reload [product_id]         Buy a credit pack — saved card, or Stripe
                                          checkout in your browser
 
-quack --help | -h
-quack --version | -v
-quack --debug                            Verbose proxy logging to the config home's debug.log
-quack --verbose                          Proxy request logging to stderr
+xrouter --help | -h
+xrouter --version | -v
+xrouter --debug                            Verbose proxy logging to the config home's debug.log
+xrouter --verbose                          Proxy request logging to stderr
 ```
 
 ## How it works
 
 ### The catalog
 
-quack ships a bundled manifest of model families and their ModelWorks circuits. At launch it resolves each circuit's **primary (RUNNING) version**, public SSE adaptor, pricing, and stats from the ModelWorks API, then caches the result in `~/.config/quack/catalog-cache.json` (15 minutes).
+xrouter ships a bundled manifest of model families and their ModelWorks circuits. At launch it resolves each circuit's **primary (RUNNING) version**, public SSE adaptor, pricing, and stats from the ModelWorks API, then caches the result in `~/.config/xrouter/catalog-cache.json` (15 minutes).
 
-Family metadata (context window, capabilities, description) lives in the manifest. Pricing and latency come from the API, so `quack models list` reflects current circuit versions without a quack release.
+Family metadata (context window, capabilities, description) lives in the manifest. Pricing and latency come from the API, so `xrouter models list` reflects current circuit versions without a xrouter release.
 
 ### The proxy
 
-When you run `quack`, it:
+When you run `xrouter`, it:
 
 1. Starts a local HTTP proxy on a random port (`127.0.0.1` only)
 2. Builds an OpenCode config where all ModelWorks URLs point to the proxy
@@ -139,7 +139,7 @@ The proxy:
 - **Saves run history** — captures the `X-Circuit-Run-Uid` response header and fetches the run record after the stream completes
 - **Shuts down** when OpenCode exits
 
-The injected config contains **no secrets** — only `localhost` URLs with ephemeral ports. `quack agent opencode --print` output is safe to share.
+The injected config contains **no secrets** — only `localhost` URLs with ephemeral ports. `xrouter agent opencode --print` output is safe to share.
 
 ### Routing strategies
 
@@ -156,7 +156,7 @@ Only circuits with a RUNNING primary version are eligible. A circuit is temporar
 
 ### What gets injected
 
-One `modelworks` provider is added to your OpenCode config, alongside the global **ModelWorks x.MCP** server. Existing providers, plugins, and settings are left alone — quack appends, it does not replace.
+One `modelworks` provider is added to your OpenCode config, alongside the global **ModelWorks x.MCP** server. Existing providers, plugins, and settings are left alone — xrouter appends, it does not replace.
 
 Family routers are virtual models named `[Family] Auto Route`; pinned circuits use `[Family] <repo_handle>/<repo_name>`:
 
@@ -171,7 +171,7 @@ Family routers are virtual models named `[Family] Auto Route`; pinned circuits u
         "url": "http://localhost:<port>/api/x.mcp",
         "oauth": false,
         "protocol": "2026-07-28",
-        "headers": { "Authorization": "Bearer quack" }
+        "headers": { "Authorization": "Bearer xrouter" }
       }
     }
   },
@@ -181,7 +181,7 @@ Family routers are virtual models named `[Family] Auto Route`; pinned circuits u
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
         "baseURL": "http://localhost:<port>/router/query",
-        "apiKey": "quack"
+        "apiKey": "xrouter"
       },
       "models": {
         "deepseek-v4.1-flash": { "name": "[DeepSeek V4.1 Flash] Auto Route" },
@@ -197,25 +197,27 @@ Family routers are virtual models named `[Family] Auto Route`; pinned circuits u
 }
 ```
 
-The `Bearer quack` and `apiKey: "quack"` are dummies — the proxy overrides them with the real token on every request.
+The `Bearer xrouter` and `apiKey: "xrouter"` are dummies — the proxy overrides them with the real token on every request.
 
 ### Config home
 
-quack keeps everything in a single global config home — `~/.config/quack/` (XDG-aware; override the whole directory with `QUACK_CONFIG_DIR`):
+xrouter keeps everything in a single global config home — `~/.config/xrouter/` (XDG-aware; override the whole directory with `XROUTER_CONFIG_DIR`):
 
 ```
-~/.config/quack/
+~/.config/xrouter/
 ├── config.json      # default_agent, routing_strategy, input_optimizer, default_circuit
 ├── state.json       # last_agent
 ├── runs/            # circuit run records (metadata only)
-├── debug.log        # verbose proxy logging (quack --debug)
+├── debug.log        # verbose proxy logging (xrouter --debug)
 ├── credentials.json # OAuth tokens (auth login)
 └── client.json      # OAuth client registration
 ```
 
-Nothing is written to the current working directory — run `quack` from anywhere. `config.json` holds the default agent, `routing_strategy` (default `fastest`), `input_optimizer` (default `none`), and an optional `default_circuit` (circuit UID) for advanced users who want a specific starting model. If `default_circuit` is unset, `quack` starts the manifest's default family router (`Auto Route`). `runs/` contains one JSON file per circuit run — metadata only (run UID, circuit, caller, status, cost, tokens, timing), no request or response bodies.
+Nothing is written to the current working directory — run `xrouter` from anywhere. `config.json` holds the default agent, `routing_strategy` (default `fastest`), `input_optimizer` (default `none`), and an optional `default_circuit` (circuit UID) for advanced users who want a specific starting model. If `default_circuit` is unset, `xrouter` starts the manifest's default family router (`Auto Route`). `runs/` contains one JSON file per circuit run — metadata only (run UID, circuit, caller, status, cost, tokens, timing), no request or response bodies.
 
-Bare `quack` auto-creates the config home on first run and works with defaults, but `quack init` is the way to log in and pick your defaults. Use `quack init --force` to reset config and state and re-run the wizard.
+Bare `xrouter` auto-creates the config home on first run and works with defaults, but `xrouter init` is the way to log in and pick your defaults. Use `xrouter init --force` to reset config and state and re-run the wizard.
+
+**Upgrading from quack:** the config home moved from `~/.config/quack/` to `~/.config/xrouter/` in the xRouter rename. On first use after upgrading, `credentials.json` and `client.json` are copied over automatically — you stay logged in.
 
 ## Configuration
 
@@ -224,10 +226,23 @@ Bare `quack` auto-creates the config home on first run and works with defaults, 
 Default: `https://modelworks.ai`. Override with:
 
 ```bash
-QUACK_API_BASE=http://localhost:8080 quack auth login
+XROUTER_API_BASE=http://localhost:8080 xrouter auth login
 # or
-quack auth login --api-base http://localhost:8080
+xrouter auth login --api-base http://localhost:8080
 ```
+
+### Global flags
+
+A few flags are program-level: they go **before** the subcommand (`xrouter --json models list`, not `xrouter models list --json`).
+
+| Flag | Effect |
+| --- | --- |
+| `--json` | Machine output. Commands that list things (`models list`, `models search`, `agent list`, `history`, `wallet balance`, `wallet transactions`) print raw JSON payloads instead of tables and hints. |
+| `--quiet` | Suppresses hint lines, footers, and the spinner. Data (tables, results) still prints. |
+| `--yes` | Answers confirmation prompts with "yes" — for scripts. |
+| `--api-base <url>` | Same as the `XROUTER_API_BASE` env var. |
+
+Also: color is enabled only when stdout is a TTY and `NO_COLOR` is unset, and piped tables print at natural width (no truncation to 80 columns). Unknown commands get a did-you-mean suggestion.
 
 ### Input optimizer
 
@@ -240,16 +255,16 @@ Set `input_optimizer` in the global `config.json` to optimize request bodies bef
 }
 ```
 
-`llmtrim` runs locally through its WebAssembly build; no separate install, daemon, or network call is needed. It uses llmtrim's `safe` preset, which is **input-only**: it performs deterministic, lossless transforms (for example compacting JSON into TOON format) without injecting output-shaping instructions. The WASM asset is bundled with quack, so the curl installer remains self-contained.
+`llmtrim` runs locally through its WebAssembly build; no separate install, daemon, or network call is needed. It uses llmtrim's `safe` preset, which is **input-only**: it performs deterministic, lossless transforms (for example compacting JSON into TOON format) without injecting output-shaping instructions. The WASM asset is bundled with xrouter, so the curl installer remains self-contained.
 
 Optimization is applied only to circuit/adaptor query requests, after model routing. Any optimizer failure leaves the original request untouched.
 
 ### Credentials
 
-Stored globally at `~/.config/quack/` (not per-project):
+Stored globally at `~/.config/xrouter/` (not per-project):
 
 ```
-~/.config/quack/
+~/.config/xrouter/
 ├── client.json          # OAuth client (DCR) — created once
 ├── credentials.json     # access_token, refresh_token, expires_at — chmod 0600
 └── catalog-cache.json   # resolved manifest + pricing/stats
@@ -257,14 +272,14 @@ Stored globally at `~/.config/quack/` (not per-project):
 
 ### Agents
 
-quack supports multiple agents via a plugin system. Currently built-in:
+xrouter supports multiple agents via a plugin system. Currently built-in:
 
 - **opencode** — [OpenCode](https://opencode.ai) CLI (V2 with MCP 2.0 support)
 - **opencode-desktop** — [OpenCode Desktop](https://opencode.ai/desktop) (macOS, Windows, Linux)
 
-`quack agent opencode-desktop` looks for `~/Applications/OpenCode.app` or `/Applications/OpenCode.app` on macOS, the standard per-user/system install locations on Windows, and `~/Applications/OpenCode.AppImage` or `opencode-desktop` on Linux. It configures the desktop background service with the generated config and restores the previous service environment when the app exits.
+`xrouter agent opencode-desktop` looks for `~/Applications/OpenCode.app` or `/Applications/OpenCode.app` on macOS, the standard per-user/system install locations on Windows, and `~/Applications/OpenCode.AppImage` or `opencode-desktop` on Linux. It configures the desktop background service with the generated config and restores the previous service environment when the app exits.
 
-Bare `quack` launches the default agent (set in `config.json` or picked interactively). Adding a new agent is a single file in `src/agents/`.
+Bare `xrouter` launches the default agent (set in `config.json` or picked interactively). Adding a new agent is a single file in `src/agents/`.
 
 ## Development
 
@@ -281,9 +296,9 @@ Runtime dependencies are `commander` (CLI parsing), `ora` (login spinner), and
 asset are bundled into `dist/`, so the curl installer is self-contained and
 doesn't need `node_modules`. TypeScript strict mode. ESM.
 
-CLI design rules live in [STYLEGUIDE.md](STYLEGUIDE.md) — a quack-specific
+CLI design rules live in [STYLEGUIDE.md](STYLEGUIDE.md) — a xrouter-specific
 distillation of [clig.dev](https://clig.dev/) and the gh/gcloud conventions,
-with an audit of the rules quack doesn't follow yet.
+with an audit of the rules xrouter doesn't follow yet.
 
 ## License
 

@@ -11,14 +11,14 @@ import type {
   ManifestFamily,
 } from "./types.js";
 
-/** Load the manifest bundled with this version of quack. */
+/** Load the manifest bundled with this version of xrouter. */
 export function loadManifest(): Manifest {
   const manifest = manifestJson as Manifest;
   validateManifest(manifest);
   return manifest;
 }
 
-/** Validate the parts of the manifest quack relies on. */
+/** Validate the parts of the manifest xrouter relies on. */
 export function validateManifest(manifest: Manifest): void {
   if (!manifest || !Array.isArray(manifest.families)) {
     throw new Error("Invalid manifest: missing families array");

@@ -3,7 +3,7 @@
  *
  * After each circuit request through the proxy, the run UID (from the
  * `X-Circuit-Run-Uid` response header) is used to fetch the full run
- * record from the API and save it as a JSON file under the quack config
+ * record from the API and save it as a JSON file under the xrouter config
  * home's `runs/` directory.
  * These files are committed to the repo (team-shared).
  *
@@ -14,11 +14,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Credentials, RunRecord, RunCircuitInfo } from "./types.js";
-import { quackDir } from "./project.js";
+import { xrouterDir } from "./project.js";
 
-/** Path to the `runs/` directory in the quack config home. */
+/** Path to the `runs/` directory in the xrouter config home. */
 export function runsDir(): string {
-  return path.join(quackDir(), "runs");
+  return path.join(xrouterDir(), "runs");
 }
 
 /** Path to a single run file. */
@@ -127,7 +127,7 @@ export async function fetchRunFromApi(
   return null;
 }
 
-/** Save a run record to `runs/cr-xxx.json` in the quack config home. */
+/** Save a run record to `runs/cr-xxx.json` in the xrouter config home. */
 export function saveRunRecord(record: RunRecord): void {
   const dir = runsDir();
   fs.mkdirSync(dir, { recursive: true });

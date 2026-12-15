@@ -12,7 +12,7 @@ import {
   resolveDefaultModel,
   summarizeInjection,
 } from "../src/agents/opencode.js";
-import type { Catalog, QuackConfig } from "../src/types.js";
+import type { Catalog, XrouterConfig } from "../src/types.js";
 
 const PORT = 54321;
 const PROXY_BASE = `http://localhost:${PORT}`;
@@ -100,7 +100,7 @@ test("buildOpenCodeConfig: includes the global modelworks MCP server", () => {
   assert.equal(mcp!.url, `${PROXY_BASE}/api/x.mcp`);
   assert.equal(mcp!.oauth, false);
   assert.equal(mcp!.protocol, "2026-07-28");
-  assert.equal(mcp!.headers?.Authorization, "Bearer quack");
+  assert.equal(mcp!.headers?.Authorization, "Bearer xrouter");
 });
 
 test("buildOpenCodeConfig: uses a single modelworks provider routed through the proxy", () => {
@@ -110,7 +110,7 @@ test("buildOpenCodeConfig: uses a single modelworks provider routed through the 
   assert.equal(provider.name, "ModelWorks");
   assert.equal(provider.package, "@opencode/ai/providers/openai-compatible");
   assert.equal(provider.settings.baseURL, `${PROXY_BASE}/router/query`);
-  assert.equal(provider.settings.apiKey, "quack");
+  assert.equal(provider.settings.apiKey, "xrouter");
 });
 
 test("buildOpenCodeConfig: adds a family Auto Route model", () => {
@@ -156,7 +156,7 @@ test("buildOpenCodeConfig: sets the default model with provider prefix", () => {
 // ---------------------------------------------------------------------------
 
 test("resolveDefaultModel: uses default_circuit when available", () => {
-  const config: QuackConfig = { version: 1, default_circuit: "c-abc" };
+  const config: XrouterConfig = { version: 1, default_circuit: "c-abc" };
   assert.equal(
     resolveDefaultModel(config, makeCatalog()),
     "glm-5.3/novita/glm-53",
@@ -164,7 +164,7 @@ test("resolveDefaultModel: uses default_circuit when available", () => {
 });
 
 test("resolveDefaultModel: falls back to the default family router", () => {
-  const config: QuackConfig = { version: 1, default_circuit: "c-missing" };
+  const config: XrouterConfig = { version: 1, default_circuit: "c-missing" };
   assert.equal(resolveDefaultModel(config, makeCatalog()), "glm-5.3");
 });
 

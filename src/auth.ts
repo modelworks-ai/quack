@@ -24,7 +24,7 @@ const CALLBACK_PORT = 8421;
 /** Redirect URI registered via DCR. */
 const REDIRECT_URI = `http://localhost:${CALLBACK_PORT}/callback`;
 
-/** How long `quack auth login` waits for the browser callback. */
+/** How long `xrouter auth login` waits for the browser callback. */
 export const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
 
 /** The browser did not complete the OAuth flow before the timeout. */
@@ -60,14 +60,45 @@ export interface LoginOptions {
 const DEFAULT_API_BASE = "https://modelworks.ai";
 
 /**
- * Resolve the quack config directory.
+ * Resolve the xrouter config directory.
  *
- * Honors `$XDG_CONFIG_HOME` when set; falls back to `~/.config/quack/`.
+ * Honors `$XDG_CONFIG_HOME` when set; falls back to `~/.config/xrouter/`.
  */
 export function getConfigDir(): string {
   const xdg = process.env.XDG_CONFIG_HOME;
-  if (xdg) return path.join(xdg, "quack");
-  return path.join(os.homedir(), ".config", "quack");
+  if (xdg) return path.join(xdg, "xrouter");
+  return path.join(os.homedir(), ".config", "xrouter");
+}
+
+/**
+ * One-time migration from the pre-rename config home (`…/quack/`).
+ *
+ * The xRouter rename moved the config directory; a user upgrading from
+ * quack would otherwise appear logged out even though their credentials
+ * are intact in the old location. Copies `credentials.json` and
+ * `client.json` across when the new location doesn't have them yet.
+ * Best-effort: on any failure the user simply re-logs in.
+ */
+export function migrateLegacyConfig(): void {
+  const dir = getConfigDir();
+  if (fs.existsSync(path.join(dir, "credentials.json"))) return;
+  const xdg = process.env.XDG_CONFIG_HOME;
+  const legacy = xdg
+    ? path.join(xdg, "quack")
+    : path.join(os.homedir(), ".config", "quack");
+  for (const name of ["credentials.json", "client.json"]) {
+    const src = path.join(legacy, name);
+    const dst = path.join(dir, name);
+    try {
+      if (!fs.existsSync(dst) && fs.existsSync(src)) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(src, dst);
+        fs.chmodSync(dst, 0o600);
+      }
+    } catch {
+      // Best-effort: a failed migration just means re-login.
+    }
+  }
 }
 
 /** Path to `credentials.json`. */
@@ -83,13 +114,13 @@ export function clientPath(): string {
 /**
  * Resolve the effective API base.
  *
- * Order of precedence: `QUACK_API_BASE` env var > stored `credentials.api_base`
+ * Order of precedence: `XROUTER_API_BASE` env var > stored `credentials.api_base`
  * > {@link DEFAULT_API_BASE}.
  *
  * Pass the stored credentials to honor a previously-set override.
  */
 export function getApiBase(stored?: Credentials | null): string {
-  const fromEnv = process.env.QUACK_API_BASE;
+  const fromEnv = process.env.XROUTER_API_BASE;
   if (fromEnv) return fromEnv.replace(/\/$/, "");
   if (stored?.api_base) return stored.api_base.replace(/\/$/, "");
   return DEFAULT_API_BASE;
@@ -119,6 +150,7 @@ function readJson<T>(filePath: string): T | null {
 
 /** Load stored credentials, or `null` if not logged in. */
 export function loadCredentials(): Credentials | null {
+  migrateLegacyConfig();
   return readJson<Credentials>(credentialsPath());
 }
 
@@ -127,7 +159,7 @@ export function saveCredentials(creds: Credentials): void {
   writeJsonSecure(credentialsPath(), creds);
 }
 
-/** Delete stored credentials (used by `quack logout`). */
+/** Delete stored credentials (used by `xrouter logout`). */
 export function deleteCredentials(): void {
   try {
     fs.unlinkSync(credentialsPath());
@@ -142,6 +174,7 @@ export function deleteCredentials(): void {
 
 /** Load the stored DCR client, or `null` if not yet registered. */
 export function loadClient(): ClientRegistration | null {
+  migrateLegacyConfig();
   return readJson<ClientRegistration>(clientPath());
 }
 
@@ -165,7 +198,7 @@ export async function ensureClient(apiBase: string): Promise<string> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      client_name: "quack",
+      client_name: "xrouter",
       redirect_uris: [REDIRECT_URI],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
@@ -284,9 +317,9 @@ export async function requireToken(): Promise<string> {
   const token = await getValidAccessToken();
   if (!token) {
     if (loadCredentials()) {
-      console.error("Session expired. Run `quack auth login` again.");
+      console.error("Session expired. Run `xrouter auth login` again.");
     } else {
-      console.error("Not logged in. Run `quack auth login` first.");
+      console.error("Not logged in. Run `xrouter auth login` first.");
     }
     process.exit(1);
   }
@@ -311,7 +344,7 @@ export function openBrowser(url: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// `quack login` — full OAuth flow
+// `xrouter login` — full OAuth flow
 // ---------------------------------------------------------------------------
 
 /** Result of a successful login. */
@@ -508,7 +541,7 @@ export function waitForCallback(
 
       res.writeHead(200, { "content-type": "text/html" });
       res.end(
-        "<h1>Logged in to quack</h1><p>You can close this tab and return to your terminal.</p>",
+        "<h1>Logged in to xrouter</h1><p>You can close this tab and return to your terminal.</p>",
       );
       succeed(code);
     });
@@ -568,7 +601,7 @@ export function waitForCallback(
 // The user UID is fetched from `/users/token` after the token exchange instead.
 
 // ---------------------------------------------------------------------------
-// `quack logout`
+// `xrouter logout`
 // ---------------------------------------------------------------------------
 
 /**

@@ -32,13 +32,13 @@ import type {
   CircuitStatsInfo,
   Manifest,
   ModelMeta,
-  QuackConfig,
+  XrouterConfig,
 } from "./types.js";
 
 /** Cache lifetime. Pricing/stats change slowly; 15 minutes keeps `models list` fresh. */
 export const CATALOG_TTL_MS = 15 * 60 * 1000;
 
-/** Path to the global catalog cache (`~/.config/quack/catalog-cache.json`). */
+/** Path to the global catalog cache (`~/.config/xrouter/catalog-cache.json`). */
 export function catalogCachePath(): string {
   return path.join(getConfigDir(), "catalog-cache.json");
 }
@@ -109,7 +109,7 @@ export async function loadCatalog(opts: LoadCatalogOptions): Promise<Catalog> {
     if (cached && cached.api_base === apiBase && cached.manifest_hash === hash) {
       return cached;
     }
-    throw new Error("Not logged in. Run `quack auth login` first.");
+    throw new Error("Not logged in. Run `xrouter auth login` first.");
   }
 
   const resolved = await resolveCatalog(
@@ -356,7 +356,7 @@ export function findCatalogFamily(
  * - otherwise → the manifest's default family router.
  */
 export function resolveDefaultModel(
-  config: QuackConfig,
+  config: XrouterConfig,
   catalog: Catalog,
 ): string {
   if (config.default_circuit) {
@@ -449,7 +449,7 @@ export function formatSpeed(tps: number | null): string {
 }
 
 /**
- * Human-readable single-circuit description for `quack models describe`.
+ * Human-readable single-circuit description for `xrouter models describe`.
  *
  * Returns null when the circuit UID is not in the catalog.
  */

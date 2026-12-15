@@ -10,20 +10,15 @@
 import { palette } from "./color.js";
 
 /** Product display name shown in the wizard header. */
-export const PRODUCT_NAME = "quack";
-
-/** Repository URL shown under the product name. */
-export const GITHUB_URL = "github.com/modelworks-ai/quack";
+export const PRODUCT_NAME = "xrouter";
 
 /**
- * Print the wizard header: product name, version, GitHub URL, then a
- * blank line before the step output.
+ * Print the wizard header: product name, version, then a blank line
+ * before the step output.
  */
 export function printBanner(version: string): void {
   const C = palette(process.stdout);
-  console.log(
-    `\n${C.bold}${PRODUCT_NAME}${C.reset} ${version}\n${C.dim}${GITHUB_URL}${C.reset}\n`,
-  );
+  console.log(`\n${C.bold}${PRODUCT_NAME}${C.reset} ${version}\n`);
 }
 
 /**

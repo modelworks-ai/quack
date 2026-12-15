@@ -1,5 +1,5 @@
 /**
- * Shared types for @modelworks/quack.
+ * Shared types for @modelworks/xrouter.
  *
  * @module
  */
@@ -8,7 +8,7 @@
 // Auth
 // ---------------------------------------------------------------------------
 
-/** Stored OAuth credentials for the authenticated user (`~/.config/quack/credentials.json`). */
+/** Stored OAuth credentials for the authenticated user (`~/.config/xrouter/credentials.json`). */
 export interface Credentials {
   access_token: string;
   refresh_token: string;
@@ -20,7 +20,7 @@ export interface Credentials {
   api_base: string;
 }
 
-/** Dynamic Client Registration record (`~/.config/quack/client.json`). */
+/** Dynamic Client Registration record (`~/.config/xrouter/client.json`). */
 export interface ClientRegistration {
   client_id: string;
 }
@@ -156,10 +156,10 @@ export interface Catalog {
 // Project files
 // ---------------------------------------------------------------------------
 
-/** `~/.config/quack/config.json` — global config, shared across directories. */
-export interface QuackConfig {
+/** `~/.config/xrouter/config.json` — global config, shared across directories. */
+export interface XrouterConfig {
   version: number;
-  /** Agent to launch for bare `quack`. Defaults to `opencode`. */
+  /** Agent to launch for bare `xrouter`. Defaults to `opencode`. */
   default_agent?: string;
   /** Circuit UID to use as the default model. Tracks its primary version. */
   default_circuit?: string;
@@ -175,9 +175,9 @@ export interface QuackConfig {
   input_optimizer?: InputOptimizerName;
 }
 
-/** `~/.config/quack/state.json` — per-user state (e.g. last agent used). */
-export interface QuackState {
-  /** Last agent successfully launched by bare `quack`. */
+/** `~/.config/xrouter/state.json` — per-user state (e.g. last agent used). */
+export interface XrouterState {
+  /** Last agent successfully launched by bare `xrouter`. */
   last_agent?: string;
   /**
    * True once the user has completed the agent step of onboarding (or
@@ -197,7 +197,7 @@ export interface QuackState {
 // Run history
 // ---------------------------------------------------------------------------
 
-/** A circuit run record stored at `~/.config/quack/runs/cr-xxx.json`. */
+/** A circuit run record stored at `~/.config/xrouter/runs/cr-xxx.json`. */
 export interface RunRecord {
   run_uid: string;
   circuit_uid: string;

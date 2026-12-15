@@ -1,9 +1,9 @@
-# quack CLI style guide
+# xrouter CLI style guide
 
-How we design, build, and review quack's command-line interface. This is a
-distillation written for quack specifically — every rule below is stated with
-real quack examples, and the [audit](#known-gaps-audit) at the end lists the
-rules quack does **not** follow yet, with evidence.
+How we design, build, and review xrouter's command-line interface. This is a
+distillation written for xrouter specifically — every rule below is stated with
+real xrouter examples, and the [audit](#known-gaps-audit) at the end lists the
+rules xrouter does **not** follow yet, with evidence.
 
 ## Influences
 
@@ -17,20 +17,20 @@ rules quack does **not** follow yet, with evidence.
   over-engineering: take the scripting conventions, not the scope.
 
 Synthesis rule: where clig.dev, gh, and gcloud converge, it is a hard rule for
-quack. Where they diverge, we pick one and record the tradeoff in this file.
+xrouter. Where they diverge, we pick one and record the tradeoff in this file.
 
 ## Basics
 
 **Exit codes.** `0` on success, `1` on any failure, `130` when interrupted by
 Ctrl-C. Nothing else — a usage-vs-runtime split (gcloud exits `2` on bad input)
-is not worth the complexity for quack. Set `process.exitCode` rather than
+is not worth the complexity for xrouter. Set `process.exitCode` rather than
 calling `process.exit` where possible, so stdout drains.
 
-**Streams.** Results go to `stdout`, diagnostics go to `stderr`. In quack,
+**Streams.** Results go to `stdout`, diagnostics go to `stderr`. In xrouter,
 `log.ts` (`info`/`success`/`warn`/`error`) writes to stderr and is the only
  sanctioned way to print diagnostics; command output (tables, detail blocks,
 plain values) goes to stdout via `console.log`. A user should be able to run
-`quack wallet transactions > txns.txt` and get *only* data in the file.
+`xrouter wallet transactions > txns.txt` and get *only* data in the file.
 
 **Responsiveness.** Print something within 100ms. Anything that hits the network
 gets a spinner (`spinner.ts`, which already renders only when stderr is a TTY)
@@ -42,7 +42,7 @@ or a one-line "doing X" message before the request. Silence looks like a hang.
 the operation, and the object's id is the positional argument:
 
 ```bash
-quack wallet transactions describe uwt-jdzem58pej7pk9z150f6kapq
+xrouter wallet transactions describe uwt-jdzem58pej7pk9z150f6kapq
 ```
 
 This matches `gh pr view 234`. Modifiers are flags, never extra commands
@@ -59,7 +59,7 @@ that's why `src/ui/table.ts` and `src/ui/confirm.ts` exist).
 existing noun — pick from the verbs already in the tree first.
 
 **No catch-all.** An unrecognized subcommand must be an error, not absorbed by
-a default action. (Quack currently violates this at the top level — see the
+a default action. (Xrouter currently violates this at the top level — see the
 audit.)
 
 ## Help
@@ -85,19 +85,20 @@ width. The transactions table exists in its current slim form (`Date | Txn Id |
 Type | Credits`) precisely so the uid column never truncates.
 
 **Brief on success; narrate state changes.** A command that changes state says
-what changed: `quack wallet reload` prints the pack, the card charged, and the
+what changed: `xrouter wallet reload` prints the pack, the card charged, and the
 credits granted. A read-only command prints just the data.
 
 **Suggest the next command** when commands form a workflow:
 
 ```
-Run `quack wallet transactions describe <txn-id>` for full details.
+Run `xrouter wallet transactions describe <txn-id>` for full details.
 ```
 
 **Color.** Restrict to the basic 8 ANSI colors, used to *enhance*, never to be
 the sole carrier of meaning (red debits / green credits also carry a sign).
 Disable color when: stdout is not a TTY, `NO_COLOR` is set, `TERM=dumb`, or
-`--no-color` is passed. (Only `log.ts` complies today — see the audit.)
+`--no-color` is passed. (All stdout goes through the shared palette in
+`src/ui/color.ts`; `log.ts` gates stderr the same way.)
 
 **Machine output.** When a command's output is likely to be scripted, offer
 `--json` (gh's model — per-command, with stable camelCase field names). Human
@@ -127,9 +128,10 @@ the anti-example).
 ## Interactivity
 
 - **Prompt only if stdin is a TTY.** Never require a prompt — everything
-  promptable must also be passable as a flag or argument.
+  promptable must also be passable as a flag or argument. The confirmation
+  prompt's flag form is the global `--yes`.
 - **Confirm before spending money or destroying anything** — `src/ui/confirm.ts`
-  guards `quack wallet reload`'s saved-card charge. Local read-only commands
+  guards `xrouter wallet reload`'s saved-card charge. Local read-only commands
   don't ask.
 - **Ctrl-C always works** and exits `130`.
 
@@ -145,11 +147,11 @@ the anti-example).
 
 ## Configuration and credentials
 
-- Follow XDG: credentials live at `~/.config/quack/credentials.json`; caches
-  under `~/.config/quack/` or `~/.quack/` with a documented TTL
+- Follow XDG: credentials live at `~/.config/xrouter/credentials.json`; caches
+  under `~/.config/xrouter/` or `~/.xrouter/` with a documented TTL
   (`catalog-cache.json` is 15 minutes).
 - **Never read secrets from flags or environment variables** — they leak into
-  `ps`, shell history, and debug logs. quack's token is read from the
+  `ps`, shell history, and debug logs. xrouter's token is read from the
   credentials file by the CLI and injected by the proxy, never printed.
 - Honor the general-purpose variables: `NO_COLOR` (and check `TERM=dumb`),
   `DEBUG` for verbose output, `HTTP(S)_PROXY`/`NO_PROXY` for network calls.
@@ -179,7 +181,7 @@ the anti-example).
   5. How do people discover it — parent command's help text, README section,
      and a next-command hint in the output of the related command.
   Then: tests via `mockFetch`, `npm run build && npm test`, live-test through
-  `~/.quack/bin/quack` (install to `~/.quack/dist`), README, PR.
+  `~/.xrouter/bin/xrouter` (install to `~/.xrouter/dist`), README, PR.
 
 ## Empirical notes on gh and gcloud
 
@@ -189,7 +191,7 @@ Probed against the locally installed binaries (gh 2.63.2, gcloud 590.0.1) on
 - **gh** — unknown subcommand: `unknown command "lst" for "gh pr"` + `Did you
   mean this? list`, exit `1`. `gh pr list` piped: tab-separated columns, no
   header, ISO-8601 dates, no color, no truncation — the exact target shape for
-  quack's future piped output. `--json` returns camelCase fields, `--template`
+  xrouter's future piped output. `--json` returns camelCase fields, `--template`
   renders them.
 - **gcloud** — unknown command: exit `2`, `Maybe you meant: gcloud projects
   list` (good suggestion, then a wall of every command name — bad
@@ -200,39 +202,38 @@ Probed against the locally installed binaries (gh 2.63.2, gcloud 590.0.1) on
 
 ## Known gaps (audit)
 
-What quack already gets right: exit codes `0`/`1`/`130`, `--help` exit `0` at
+What xrouter already gets right: exit codes `0`/`1`/`130`, `--help` exit `0` at
 every level, results-on-stdout vs diagnostics-on-stderr (`log.ts`), friendly
 errors that echo the bad input, untruncated ids in tables, next-command hints,
-TTY+`NO_COLOR` gating in `log.ts`, TTY-gated spinner, confirmation before
-spending.
+TTY+`NO_COLOR` gating for stdout and stderr (`ui/color.ts`, `log.ts`),
+TTY-gated spinner, confirmation before spending.
 
-What it doesn't follow yet, in priority order (evidence from probing the
-installed build 0.3.28 on 2026-12-14 unless noted):
+Previously open, now closed:
 
-1. **Color is not disabled when piped.** `quack wallet transactions --limit 2
-   | cat -v` shows raw `^[[31m` around the credits column. `src/wallet.ts` and
-   `src/bin.ts` color stdout unconditionally; only `log.ts` gates on
-   `process.stderr.isTTY` and `NO_COLOR`. Fix: a shared `shouldColor()` for
-   stdout (TTY + `NO_COLOR` + `TERM=dumb`), plus a `--no-color` flag.
-2. **Unknown top-level subcommands are absorbed.** `quack nonexistent-command`
-   prints `error: too many arguments. Expected 0 arguments but got 1` — the
-   top-level default action (interactive launch) treats the unknown word as
-   its argument, the catch-all pattern clig.dev explicitly warns against, and
-   it precludes typo suggestions.
-3. **No "did you mean" suggestions.** Both gh and gcloud suggest; Commander
-   supports it, but the catch-all above swallows the unknown-command path
-   before suggestions can fire.
-4. **No machine output.** No `--json` on any command, and no `--plain` —
-   piped output still has the `─` separator, color, and the dim hint lines,
-   none of which survive `awk`/`grep` cleanly.
-5. **No `--quiet`.** Scripts can't suppress the hint lines and spinner.
-6. **`confirm()` doesn't check for a TTY, and there is no `--yes`** (from code
-   reading, not probed). With non-interactive stdin, `quack wallet reload`
-   would silently answer "no" and abort — correct-ish by accident, but a
-   script should be able to pass the confirmation explicitly.
-7. **`--version` leaks build-tree state**: `0.3.28+20261215041022
+1. ~~**Color is not disabled when piped.**~~ Closed: the shared palette in
+   `src/ui/color.ts` (TTY + `NO_COLOR`) drives all stdout output; piped output
+   is plain text.
+2. ~~**Unknown top-level subcommands are absorbed.**~~ Closed: `main()` in
+   `bin.ts` pre-scans argv and rejects unknown first words before the
+   bare-launch default action can absorb them.
+3. ~~**No "did you mean" suggestions.**~~ Closed: the pre-scan pairs the
+   rejection with a suggestion from `src/ui/suggest.ts` (prefix match, then
+   edit distance ≤ 2).
+4. ~~**No machine output.**~~ Closed: program-level `--json` (before the
+   subcommand) covers `models list`/`search`, `agent list`, `history`,
+   `wallet balance`, `wallet transactions`.
+5. ~~**No `--quiet`.**~~ Closed: program-level `--quiet` suppresses hint
+   lines, footers, and the spinner; data still prints.
+6. ~~**`confirm()` has no `--yes`.**~~ Closed: program-level `--yes` answers
+   confirmations affirmatively (it deliberately does not gate on a TTY, so
+   it also works under the test harness's piped stdin).
+
+Still open, in priority order (evidence from probing the installed build
+0.3.28 on 2026-12-14 unless noted):
+
+1. **`--version` leaks build-tree state**: `0.3.28+20261215041022
    (5646a78-dirty)` — fine for dev builds, but the `-dirty` suffix shouldn't
    ship in tagged releases.
-8. **Bare `quack` launches interactive.** Allowed (clig.dev's
+2. **Bare `xrouter` launches interactive.** Allowed (clig.dev's
    interactive-by-default exception, like `npm init`), but worth keeping
    documented in the README so it reads as a feature, not a bug.

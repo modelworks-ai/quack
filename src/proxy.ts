@@ -97,7 +97,7 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
           if (!plan) {
             sendJson(res, 400, {
               error: "unknown_model",
-              message: `Unknown model '${model}'. Run \`quack models list\`.`,
+              message: `Unknown model '${model}'. Run \`xrouter models list\`.`,
             });
             return;
           }

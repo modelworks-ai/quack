@@ -1,8 +1,8 @@
 /**
- * Global quack config home management: init, config/state read/write.
+ * Global xrouter config home management: init, config/state read/write.
  *
- * quack keeps everything in a single global config home — the same
- * XDG-aware directory as the credentials (`~/.config/quack/` by
+ * xrouter keeps everything in a single global config home — the same
+ * XDG-aware directory as the credentials (`~/.config/xrouter/` by
  * default, `XDG_CONFIG_HOME` to relocate). Nothing is written to the
  * current working directory.
  *
@@ -13,25 +13,25 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { getConfigDir } from "./auth.js";
-import type { QuackConfig, QuackState } from "./types.js";
+import type { XrouterConfig, XrouterState } from "./types.js";
 
-/** Path to the global quack config home (same dir as credentials). */
-export function quackDir(): string {
+/** Path to the global xrouter config home (same dir as credentials). */
+export function xrouterDir(): string {
   return getConfigDir();
 }
 
-/** Path to `config.json` in the quack config home. */
+/** Path to `config.json` in the xrouter config home. */
 export function configPath(): string {
-  return path.join(quackDir(), "config.json");
+  return path.join(xrouterDir(), "config.json");
 }
 
-/** Path to `state.json` in the quack config home. */
+/** Path to `state.json` in the xrouter config home. */
 export function statePath(): string {
-  return path.join(quackDir(), "state.json");
+  return path.join(xrouterDir(), "state.json");
 }
 
 /** Empty config template. */
-function emptyConfig(): QuackConfig {
+function emptyConfig(): XrouterConfig {
   return {
     version: 1,
     // Omitted means "unpicked" — the onboarding wizard sets it, and
@@ -42,7 +42,7 @@ function emptyConfig(): QuackConfig {
 }
 
 /** Empty state template. */
-function emptyState(): QuackState {
+function emptyState(): XrouterState {
   return {};
 }
 
@@ -61,56 +61,56 @@ function ensureStateFile(): void {
 }
 
 /**
- * `quack init` — create the quack config home with default config,
+ * `xrouter init` — create the xrouter config home with default config,
  * state, and `runs/`. Idempotent: prints a note and exits if the config
  * already exists, unless `force` is `true` (which resets config/state
  * but leaves `runs/` alone).
  */
 export function initProject(force = false): void {
-  const dir = quackDir();
+  const dir = xrouterDir();
   fs.mkdirSync(dir, { recursive: true });
   fs.mkdirSync(path.join(dir, "runs"), { recursive: true });
 
   if (fs.existsSync(configPath()) && !force) {
-    console.log(`Using existing quack config at ${dir}`);
+    console.log(`Using existing xrouter config at ${dir}`);
     return;
   }
 
   fs.writeFileSync(configPath(), JSON.stringify(emptyConfig(), null, 2) + "\n");
   fs.writeFileSync(statePath(), JSON.stringify(emptyState(), null, 2) + "\n");
 
-  console.log(`Initialized quack config in ${dir}`);
+  console.log(`Initialized xrouter config in ${dir}`);
 }
 
 /**
- * Ensure the quack config home exists for launch, auto-initializing
+ * Ensure the xrouter config home exists for launch, auto-initializing
  * when needed. Returns the config.
  */
-export function ensureProject(): QuackConfig {
-  fs.mkdirSync(quackDir(), { recursive: true });
+export function ensureProject(): XrouterConfig {
+  fs.mkdirSync(xrouterDir(), { recursive: true });
   ensureConfigFile();
   ensureStateFile();
   return readConfig();
 }
 
 // ---------------------------------------------------------------------------
-// Config read/write (`config.json` in the quack config home)
+// Config read/write (`config.json` in the xrouter config home)
 // ---------------------------------------------------------------------------
 
 /**
  * Read the config, returning defaults if `config.json` doesn't exist.
  *
- * Legacy `circuits` arrays (from the removed `quack circuit add` flow) are
+ * Legacy `circuits` arrays (from the removed `xrouter circuit add` flow) are
  * dropped — the bundled manifest is now the source of truth.
  */
-export function readConfig(): QuackConfig {
+export function readConfig(): XrouterConfig {
   let raw: string;
   try {
     raw = fs.readFileSync(configPath(), "utf8");
   } catch {
     return emptyConfig();
   }
-  const parsed = JSON.parse(raw) as QuackConfig & { circuits?: unknown };
+  const parsed = JSON.parse(raw) as XrouterConfig & { circuits?: unknown };
   if ("circuits" in parsed) {
     delete parsed.circuits;
   }
@@ -118,27 +118,27 @@ export function readConfig(): QuackConfig {
 }
 
 /** Write the config. */
-export function writeConfig(config: QuackConfig): void {
-  fs.mkdirSync(quackDir(), { recursive: true });
+export function writeConfig(config: XrouterConfig): void {
+  fs.mkdirSync(xrouterDir(), { recursive: true });
   fs.writeFileSync(configPath(), JSON.stringify(config, null, 2) + "\n");
 }
 
 // ---------------------------------------------------------------------------
-// State read/write (`state.json` in the quack config home)
+// State read/write (`state.json` in the xrouter config home)
 // ---------------------------------------------------------------------------
 
 /** Read the state, returning an empty state if missing. */
-export function readState(): QuackState {
+export function readState(): XrouterState {
   try {
     const raw = fs.readFileSync(statePath(), "utf8");
-    return JSON.parse(raw) as QuackState;
+    return JSON.parse(raw) as XrouterState;
   } catch {
     return emptyState();
   }
 }
 
 /** Write the state. */
-export function writeState(state: QuackState): void {
-  fs.mkdirSync(quackDir(), { recursive: true });
+export function writeState(state: XrouterState): void {
+  fs.mkdirSync(xrouterDir(), { recursive: true });
   fs.writeFileSync(statePath(), JSON.stringify(state, null, 2) + "\n");
 }

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * quack installer — Node phase.
+ * xrouter installer — Node phase.
  *
  * Called by `install/install.sh` after the bash bootstrap has:
- *   1. Ensured Node 18+ is available (system or bundled at `~/.quack/node`)
- *   2. Downloaded and extracted the `@modelworks/quack` npm tarball to a temp dir
+ *   1. Ensured Node 18+ is available (system or bundled at `~/.xrouter/node`)
+ *   2. Downloaded and extracted the `@modelworks/xrouter` npm tarball to a temp dir
  *
  * This script (from the extracted tarball's `dist/install.js`):
- *   1. Copies `dist/` to `~/.quack/dist`
- *   2. Creates the `~/.quack/bin/quack` wrapper
+ *   1. Copies `dist/` to `~/.xrouter/dist`
+ *   2. Creates the `~/.xrouter/bin/xrouter` wrapper
  *   3. Configures PATH (shell config file)
  *   4. Handles GitHub Actions (`$GITHUB_PATH`)
  *   5. Prints a success summary
@@ -153,7 +153,7 @@ function parseArgs(argv: string[]): InstallArgs {
       case "--help":
       case "-h":
         console.log(
-          "Usage: quack-install [--target <dir>] [--no-modify-path] [--version <ver>] [--bundled-node]",
+          "Usage: xrouter-install [--target <dir>] [--no-modify-path] [--version <ver>] [--bundled-node]",
         );
         process.exit(0);
         break;
@@ -249,7 +249,7 @@ function configurePath(binDir: string): PathResult {
   }
 
   // Append.
-  fs.appendFileSync(configFile, `\n# quack\n${pathCmd}\n`);
+  fs.appendFileSync(configFile, `\n# xrouter\n${pathCmd}\n`);
   return { added: true, already: false, noConfig: false, file: configFile };
 }
 
@@ -258,20 +258,20 @@ function configurePath(binDir: string): PathResult {
 // ---------------------------------------------------------------------------
 
 const WRAPPER_SCRIPT = `#!/bin/sh
-# quack wrapper — resolves Node (system or bundled) and launches quack.
+# xrouter wrapper — resolves Node (system or bundled) and launches xrouter.
 set -e
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
-QUACK_HOME="$(cd "$SELF_DIR/.." && pwd)"
+XROUTER_HOME="$(cd "$SELF_DIR/.." && pwd)"
 if command -v node >/dev/null 2>&1; then
   NODE_BIN="node"
-elif [ -x "$QUACK_HOME/node/node" ]; then
-  NODE_BIN="$QUACK_HOME/node/node"
+elif [ -x "$XROUTER_HOME/node/node" ]; then
+  NODE_BIN="$XROUTER_HOME/node/node"
 else
-  echo "quack: Node 18+ not found. Reinstall:" >&2
+  echo "xrouter: Node 18+ not found. Reinstall:" >&2
   echo "  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash" >&2
   exit 1
 fi
-exec "$NODE_BIN" "$QUACK_HOME/dist/bin.js" "$@"
+exec "$NODE_BIN" "$XROUTER_HOME/dist/bin.js" "$@"
 `;
 
 // ---------------------------------------------------------------------------
@@ -287,27 +287,27 @@ function printSummary(
 
   console.log("");
   console.log(`  ${C.green}${C.bold}╔══════════════════════════════════════╗${C.reset}`);
-  console.log(`  ${C.green}${C.bold}║          quack installed! 🦆           ║${C.reset}`);
+  console.log(`  ${C.green}${C.bold}║          xrouter installed!           ║${C.reset}`);
   console.log(`  ${C.green}${C.bold}╚══════════════════════════════════════╝${C.reset}`);
   console.log("");
   console.log(`  ${C.dim}Version:${C.reset}  ${version}`);
-  console.log(`  ${C.dim}Location:${C.reset} ${binDir}/quack`);
+  console.log(`  ${C.dim}Location:${C.reset} ${binDir}/xrouter`);
   if (args.bundledNode) {
     console.log(`  ${C.dim}Node:${C.reset}     bundled`);
   }
   console.log("");
   console.log(`  ${C.bold}Next steps:${C.reset}`);
   console.log(
-    `    quack auth login                         ${C.dim}# Authenticate via OAuth${C.reset}`,
+    `    xrouter auth login                         ${C.dim}# Authenticate via OAuth${C.reset}`,
   );
   console.log(
-    `    quack models list                        ${C.dim}# Browse models + pricing${C.reset}`,
+    `    xrouter models list                        ${C.dim}# Browse models + pricing${C.reset}`,
   );
   console.log(
-    `    quack models describe <circuit_uid>     ${C.dim}# Inspect a model${C.reset}`,
+    `    xrouter models describe <circuit_uid>     ${C.dim}# Inspect a model${C.reset}`,
   );
   console.log(
-    `    quack                                    ${C.dim}# Launch OpenCode${C.reset}`,
+    `    xrouter                                    ${C.dim}# Launch OpenCode${C.reset}`,
   );
   console.log("");
   if (!args.noModifyPath) {
@@ -317,7 +317,7 @@ function printSummary(
         `  ${C.dim}  source ~/.${shell}rc  # or restart your shell${C.reset}`,
       );
     }
-    console.log(`  ${C.dim}to use quack.${C.reset}`);
+    console.log(`  ${C.dim}to use xrouter.${C.reset}`);
   } else {
     console.log(
       `  ${C.dim}Add to PATH: export PATH="${binDir}:$PATH"${C.reset}`,
@@ -334,7 +334,7 @@ function printSummary(
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  const installDir = args.target ?? path.join(os.homedir(), ".quack");
+  const installDir = args.target ?? path.join(os.homedir(), ".xrouter");
   const binDir = path.join(installDir, "bin");
   const distDir = path.join(installDir, "dist");
 
@@ -345,7 +345,7 @@ async function main(): Promise<void> {
   const spinner = new Spinner();
 
   // Step 1: Copy dist to install dir.
-  spinner.start("Installing quack...");
+  spinner.start("Installing xrouter...");
   try {
     fs.mkdirSync(installDir, { recursive: true });
     fs.mkdirSync(binDir, { recursive: true });
@@ -368,10 +368,10 @@ async function main(): Promise<void> {
   // Step 2: Create wrapper.
   spinner.start("Creating wrapper script...");
   try {
-    fs.writeFileSync(path.join(binDir, "quack"), WRAPPER_SCRIPT, {
+    fs.writeFileSync(path.join(binDir, "xrouter"), WRAPPER_SCRIPT, {
       mode: 0o755,
     });
-    spinner.succeed(`Created ${path.join(binDir, "quack")}`);
+    spinner.succeed(`Created ${path.join(binDir, "xrouter")}`);
   } catch (err) {
     spinner.fail("Failed to create wrapper");
     console.error(err);

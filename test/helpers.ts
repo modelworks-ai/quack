@@ -10,7 +10,7 @@ import path from "node:path";
 
 /** Create a unique temp dir and `chdir` into it. Returns a cleanup function. */
 export function withTempDir(): { dir: string; cleanup: () => void } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quack-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xrouter-test-"));
   const prev = process.cwd();
   process.chdir(dir);
   return {
@@ -27,7 +27,7 @@ export function withTempDir(): { dir: string; cleanup: () => void } {
  * Used to isolate credential/client storage.
  */
 export function withTempConfigHome(): { dir: string; cleanup: () => void } {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quack-xdg-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xrouter-xdg-"));
   const prev = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = dir;
   return {
@@ -92,25 +92,25 @@ export function mockFetch(
   };
 }
 
-/** Write a quack config home with the given config + state. */
-export function withQuackConfigHome(
+/** Write a xrouter config home with the given config + state. */
+export function withXrouterConfigHome(
   config?: unknown,
   state?: unknown,
 ): { dir: string; cleanup: () => void } {
   const { dir, cleanup } = withTempConfigHome();
-  const quack = path.join(dir, "quack");
-  fs.mkdirSync(quack, { recursive: true });
+  const xrouter = path.join(dir, "xrouter");
+  fs.mkdirSync(xrouter, { recursive: true });
   if (config !== undefined) {
     fs.writeFileSync(
-      path.join(quack, "config.json"),
+      path.join(xrouter, "config.json"),
       JSON.stringify(config, null, 2),
     );
   }
   if (state !== undefined) {
     fs.writeFileSync(
-      path.join(quack, "state.json"),
+      path.join(xrouter, "state.json"),
       JSON.stringify(state, null, 2),
     );
   }
-  return { dir: quack, cleanup };
+  return { dir: xrouter, cleanup };
 }

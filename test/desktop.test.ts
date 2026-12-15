@@ -17,7 +17,7 @@ import {
 } from "../src/agents/opencode-desktop.js";
 
 function tmpDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "quack-desktop-test-"));
+  return fs.mkdtempSync(path.join(os.tmpdir(), "xrouter-desktop-test-"));
 }
 
 test("desktopAppCandidates: macOS checks ~/Applications then /Applications", () => {

@@ -1,5 +1,5 @@
 /**
- * Tests for `quack models describe` formatting.
+ * Tests for `xrouter models describe` formatting.
  *
  * @module
  */

@@ -1,5 +1,5 @@
 /**
- * First-run onboarding wizard: after `quack init` logs the user in, they
+ * First-run onboarding wizard: after `xrouter init` logs the user in, they
  * pick a default model and get the default agent set, saved into the
  * global config.
  *
@@ -8,7 +8,7 @@
  * when opencode isn't detected on the machine).
  *
  * The model step needs a TTY; in non-interactive shells the wizard is
- * skipped entirely and quack behaves exactly as before.
+ * skipped entirely and xrouter behaves exactly as before.
  *
  * @module
  */
@@ -113,7 +113,7 @@ function agentStep(
   if (!installed) {
     log.warn(
       "opencode isn't detected on this machine.\n" +
-        "Install it from https://opencode.ai — quack will launch it as your default agent.",
+        "Install it from https://opencode.ai — xrouter will launch it as your default agent.",
     );
   }
   return "opencode";

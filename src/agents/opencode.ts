@@ -29,7 +29,7 @@ import type {
   OpenCodeModel,
   OpenCodeProvider,
   ProxyHandle,
-  QuackConfig,
+  XrouterConfig,
   RunCircuitInfo,
 } from "../types.js";
 import { hasBinary, hasBinaryAt } from "./detect.js";
@@ -61,7 +61,7 @@ const OPENCODE_INSTALL = [
 
 /** Resolve the model OpenCode should open with. */
 export function resolveDefaultModel(
-  config: QuackConfig,
+  config: XrouterConfig,
   catalog: Catalog,
 ): string {
   return resolveCatalogDefaultModel(config, catalog);
@@ -80,7 +80,7 @@ export function buildOpenCodeConfig(
     settings: {
       baseURL: `${proxyBase}/router/query`,
       // Dummy key — the proxy overrides auth.
-      apiKey: "quack",
+      apiKey: "xrouter",
     },
     models: {},
   };
@@ -139,7 +139,7 @@ export function buildOpenCodeConfig(
           // initialize handshake.
           protocol: "2026-07-28",
           headers: {
-            Authorization: "Bearer quack",
+            Authorization: "Bearer xrouter",
           },
         },
       },
@@ -291,7 +291,7 @@ export async function runOpenCodeSession(
     const label = resolved
       ? (target.describe?.(resolved) ?? "installed")
       : "null";
-    console.error(`[quack] resolved ${target.name}: ${label}`);
+    console.error(`[xrouter] resolved ${target.name}: ${label}`);
   }
   if (!opts.print && !resolved) {
     target.printInstallHint();
@@ -312,11 +312,11 @@ export async function runOpenCodeSession(
       fs.writeFileSync(debugPath, "");
       debugFd = fs.openSync(debugPath, "a");
     } catch {
-      debugPath = `/tmp/quack-debug-${Date.now()}.log`;
+      debugPath = `/tmp/xrouter-debug-${Date.now()}.log`;
       fs.writeFileSync(debugPath, "");
       debugFd = fs.openSync(debugPath, "a");
     }
-    process.stderr.write(`[quack] debug log: ${debugPath}\n`);
+    process.stderr.write(`[xrouter] debug log: ${debugPath}\n`);
   }
 
   const router = new CatalogRouter(
@@ -339,7 +339,7 @@ export async function runOpenCodeSession(
     onLog:
       opts.verbose || opts.debug
         ? (method, path, status) => {
-            process.stderr.write(`[quack] ${method} ${path} → ${status}\n`);
+            process.stderr.write(`[xrouter] ${method} ${path} → ${status}\n`);
           }
         : undefined,
     onDebug: opts.debug ? (entry: string) => writeDebug(entry) : undefined,
@@ -367,7 +367,7 @@ export async function runOpenCodeSession(
 
   if (opts.verbose || opts.debug) {
     process.stderr.write(
-      `[quack] proxy listening on http://localhost:${proxy.port} → ${ctx.apiBase}\n`,
+      `[xrouter] proxy listening on http://localhost:${proxy.port} → ${ctx.apiBase}\n`,
     );
   }
 
@@ -404,16 +404,16 @@ export async function runOpenCodeSession(
 
   const configFile = path.join(
     os.tmpdir(),
-    `quack-${target.name}-config-v${AGENT_VERSION}-${Date.now()}-${proxy.port}.json`,
+    `xrouter-${target.name}-config-v${AGENT_VERSION}-${Date.now()}-${proxy.port}.json`,
   );
   fs.writeFileSync(configFile, configJson);
 
   const spawnSpec = target.spawn(resolved, configFile, opts);
 
   if (opts.debug) {
-    writeDebug(`=== quack startup ${new Date().toISOString()} ===`);
-    writeDebug(`quack version: ${AGENT_BUILD}`);
-    writeDebug(`quack PID: ${process.pid}`);
+    writeDebug(`=== xrouter startup ${new Date().toISOString()} ===`);
+    writeDebug(`xrouter version: ${AGENT_BUILD}`);
+    writeDebug(`xrouter PID: ${process.pid}`);
     writeDebug(
       `${target.name} command: ${spawnSpec.command} ${spawnSpec.args.join(" ")}`,
     );
@@ -424,10 +424,10 @@ export async function runOpenCodeSession(
 
   if (opts.debug || opts.verbose) {
     console.error(
-      `[quack] spawning ${target.name}: ${spawnSpec.command} ${spawnSpec.args.join(" ")}`,
+      `[xrouter] spawning ${target.name}: ${spawnSpec.command} ${spawnSpec.args.join(" ")}`,
     );
-    console.error(`[quack] OPENCODE_CONFIG: ${configFile}`);
-    console.error(`[quack] quack PID: ${process.pid}`);
+    console.error(`[xrouter] OPENCODE_CONFIG: ${configFile}`);
+    console.error(`[xrouter] xrouter PID: ${process.pid}`);
   }
   const child = spawn(spawnSpec.command, spawnSpec.args, {
     stdio: "inherit",
@@ -435,14 +435,14 @@ export async function runOpenCodeSession(
       ...process.env,
       OPENCODE_CONFIG: configFile,
       OPENCODE_CONFIG_CONTENT: "",
-      QUACK_API_KEY: "quack",
+      XROUTER_API_KEY: "xrouter",
       ...spawnSpec.env,
     },
   });
 
   if (opts.debug || opts.verbose) {
     child.on("spawn", () => {
-      console.error(`[quack] ${target.name} PID: ${child.pid}`);
+      console.error(`[xrouter] ${target.name} PID: ${child.pid}`);
     });
   }
 

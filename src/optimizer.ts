@@ -1,7 +1,7 @@
 /**
  * Optional request-body optimizers.
  *
- * `llmtrim` runs inside quack via its WebAssembly build. The wasm binary is
+ * `llmtrim` runs inside xrouter via its WebAssembly build. The wasm binary is
  * copied next to the compiled optimizer by `scripts/copy-optimizer-assets.mjs`.
  *
  * The optimizer is deliberately fail-open: any error leaves the original
@@ -114,7 +114,7 @@ async function optimizeWithLlmtrim(body: Buffer): Promise<OptimizedRequest> {
 /**
  * Build the configured optimizer. `undefined` or `"none"` returns `null`.
  *
- * Unknown values throw so a typo in `~/.config/quack/config.json` is visible instead of
+ * Unknown values throw so a typo in `~/.config/xrouter/config.json` is visible instead of
  * silently disabling optimization.
  */
 export function createInputOptimizer(

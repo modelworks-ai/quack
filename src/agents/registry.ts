@@ -1,11 +1,11 @@
 /**
  * Agent registry — lists all built-in agents and resolves which one
- * to launch when the user runs bare `quack` (no args).
+ * to launch when the user runs bare `xrouter` (no args).
  *
  * Adding a new agent: create `src/agents/<name>.ts` exporting an
  * `Agent`, then add it to the `BUILTIN_AGENTS` array below. It will
- * automatically appear in `quack agents list` and become available
- * as `quack <name>`.
+ * automatically appear in `xrouter agents list` and become available
+ * as `xrouter <name>`.
  *
  * @module
  */
@@ -17,7 +17,7 @@ import { opencodeDesktopAgent } from "./opencode-desktop.js";
 
 export { hasBinary, hasBinaryAt } from "./detect.js";
 
-/** All agents built into this version of quack. */
+/** All agents built into this version of xrouter. */
 export const BUILTIN_AGENTS: Agent[] = [
   opencodeAgent,
   opencodeDesktopAgent,
@@ -58,7 +58,7 @@ export function isInteractive(): boolean {
 }
 
 /**
- * Result of resolving which agent to launch for bare `quack`.
+ * Result of resolving which agent to launch for bare `xrouter`.
  *
  * - `agent` — the resolved agent (binary is installed).
  * - `error` — resolution failed; `message` explains what to do.
@@ -68,7 +68,7 @@ export type ResolveResult =
   | { ok: false; message: string };
 
 /**
- * Resolve which agent to launch for bare `quack`.
+ * Resolve which agent to launch for bare `xrouter`.
  *
  * Resolution order:
  *  1. `default_agent` from config.json — validate + availability check
@@ -89,13 +89,13 @@ export function resolveAgent(
     if (!agent) {
       return {
         ok: false,
-        message: `Default agent "${defaultAgent}" is not a known agent. Supported: ${BUILTIN_AGENTS.map((a) => a.name).join(", ")}. Fix "default_agent" in ~/.config/quack/config.json.`,
+        message: `Default agent "${defaultAgent}" is not a known agent. Supported: ${BUILTIN_AGENTS.map((a) => a.name).join(", ")}. Fix "default_agent" in ~/.config/xrouter/config.json.`,
       };
     }
     if (!isAgentAvailable(agent)) {
       return {
         ok: false,
-        message: `Default agent "${defaultAgent}" is not installed. Install it, or change "default_agent" in ~/.config/quack/config.json to an installed agent.\n\nSupported agents: ${BUILTIN_AGENTS.map((a) => `  ${a.name} (${a.binary})`).join("\n")}`,
+        message: `Default agent "${defaultAgent}" is not installed. Install it, or change "default_agent" in ~/.config/xrouter/config.json to an installed agent.\n\nSupported agents: ${BUILTIN_AGENTS.map((a) => `  ${a.name} (${a.binary})`).join("\n")}`,
       };
     }
     return { ok: true, agent };
@@ -126,7 +126,7 @@ export function resolveAgent(
     }
     return {
       ok: false,
-      message: `No default agent set and multiple are installed. Set "default_agent" in ~/.config/quack/config.json to one of: ${available.map((a) => a.name).join(", ")}.`,
+      message: `No default agent set and multiple are installed. Set "default_agent" in ~/.config/xrouter/config.json to one of: ${available.map((a) => a.name).join(", ")}.`,
     };
   }
 
