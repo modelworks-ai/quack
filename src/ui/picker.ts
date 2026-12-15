@@ -20,10 +20,7 @@ import {
   formatSpeed,
 } from "../catalog.js";
 import type { Catalog, CatalogFamily } from "../types.js";
-
-const CYAN = "\x1b[36m";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
+import { palette } from "./color.js";
 
 // ---------------------------------------------------------------------------
 // Model candidates
@@ -259,30 +256,31 @@ export function fuzzySelect(
   };
 
   const render = (): void => {
+    const C = palette(process.stdout);
     const lines: string[] = [
-      `${CYAN}?${RESET} ${opts.title ?? "Select"} ${DIM}(type to filter, ↑↓ to move, Enter to select, Esc to cancel)${RESET}`,
+      `${C.cyan}?${C.reset} ${opts.title ?? "Select"} ${C.dim}(type to filter, ↑↓ to move, Enter to select, Esc to cancel)${C.reset}`,
       `  ${query}█`,
     ];
     const visible = filtered.slice(windowStart, windowStart + maxVisible);
     for (const [i, candidate] of visible.entries()) {
       const selected = windowStart + i === index;
-      const pointer = selected ? `${CYAN}❯${RESET}` : " ";
+      const pointer = selected ? `${C.cyan}❯${C.reset}` : " ";
       const label = selected
-        ? `${CYAN}${candidate.label}${RESET}`
+        ? `${C.cyan}${candidate.label}${C.reset}`
         : candidate.label;
       const recommended = candidate.recommended
-        ? ` ${DIM}(recommended)${RESET}`
+        ? ` ${C.dim}(recommended)${C.reset}`
         : "";
       lines.push(` ${pointer} ${label}${recommended}`);
       if (selected) {
-        lines.push(`     ${DIM}${candidate.detail}${RESET}`);
+        lines.push(`     ${C.dim}${candidate.detail}${C.reset}`);
       }
     }
     if (filtered.length === 0) {
-      lines.push(`  ${DIM}no matches${RESET}`);
+      lines.push(`  ${C.dim}no matches${C.reset}`);
     } else if (filtered.length > windowStart + maxVisible) {
       lines.push(
-        `  ${DIM}… ${filtered.length - windowStart - maxVisible} more${RESET}`,
+        `  ${C.dim}… ${filtered.length - windowStart - maxVisible} more${C.reset}`,
       );
     }
     process.stdout.write(lines.join("\n") + "\n");

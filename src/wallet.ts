@@ -30,11 +30,10 @@ import { printStepDone } from "./ui/banner.js";
 import { fuzzySelect, type ModelCandidate } from "./ui/picker.js";
 
 // ANSI colors for status indicators.
-const GREEN = "\x1b[32m";
-const RED = "\x1b[31m";
-const YELLOW = "\x1b[33m";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
+import { palette } from "./ui/color.js";
+
+// Shared ANSI palette for stdout; empty strings when piped (ui/color.ts).
+const C = palette(process.stdout);
 
 /** Parse a credits value that may arrive as a number or a Decimal string. */
 function toNum(value: number | string | undefined | null): number {
@@ -70,11 +69,11 @@ function printBalance(wallet: ApiWallet | null): void {
   const label = (s: string): string => `  ${s.padEnd(9)}`;
 
   if (credits > 0) {
-    console.log(`${label("Credits")}${GREEN}${fmtCredits(credits)}${RESET}`);
+    console.log(`${label("Credits")}${C.green}${fmtCredits(credits)}${C.reset}`);
   } else {
-    console.log(`${label("Credits")}${RED}${fmtCredits(credits)}${RESET}`);
+    console.log(`${label("Credits")}${C.red}${fmtCredits(credits)}${C.reset}`);
     console.log(
-      `  ${YELLOW}!${RESET} Your wallet has no credits — routing will fail until you reload.`,
+      `  ${C.yellow}!${C.reset} Your wallet has no credits — routing will fail until you reload.`,
     );
     console.log("  Run `quack wallet reload` to add credits.");
   }
@@ -119,11 +118,11 @@ function formatTxCredits(tx: { transaction_type?: string; credits: number | stri
   switch (tx.transaction_type) {
     case "CREDIT":
     case "TRANSACTION_CREDIT_RUN":
-      return `${GREEN}+${text}${RESET}`;
+      return `${C.green}+${text}${C.reset}`;
     case "TRANSACTION_CREDIT_DEBIT":
     case "WALLET_WITHDRAW_REQUEST":
     case "WALLET_WITHDRAW_PROCESSED":
-      return `${RED}-${text}${RESET}`;
+      return `${C.red}-${text}${C.reset}`;
     default:
       return text;
   }
@@ -177,10 +176,10 @@ async function cmdTransactions(opts: {
   const limit = meta.limit ?? opts.limit ?? transactions.length;
   const pages = limit > 0 ? Math.ceil(total / limit) : 1;
   console.log(
-    `${DIM}${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}${RESET}`,
+    `${C.dim}${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}${C.reset}`,
   );
   console.log(
-    `${DIM}Run \`quack wallet transactions describe <txn-id>\` for full details.${RESET}`,
+    `${C.dim}Run \`quack wallet transactions describe <txn-id>\` for full details.${C.reset}`,
   );
 }
 
@@ -329,7 +328,7 @@ async function reloadWithCard(
   const bonus = toNum(result.bonus_granted);
   const wallet = await getWallet(apiBase, token);
   console.log(
-    `  ${GREEN}✓${RESET} Charged ${fmtMoney(pack.amount_cents)} to ${describeCard(defaultMethod)}.`,
+    `  ${C.green}✓${C.reset} Charged ${fmtMoney(pack.amount_cents)} to ${describeCard(defaultMethod)}.`,
   );
   const bonusNote = bonus > 0 ? ` (includes ${fmtCredits(bonus)} bonus)` : "";
   console.log(`  +${fmtCredits(granted)} credits added${bonusNote}.`);
@@ -426,7 +425,7 @@ export async function walletCheckStep(): Promise<void> {
     // Session expired mid-init; the login step handles recovery, so this
     // step just bows out with a visible placeholder line.
     console.log(
-      `  ${DIM}• Verify your wallet has credits — log in to check${RESET}`,
+      `  ${C.dim}• Verify your wallet has credits — log in to check${C.reset}`,
     );
     return;
   }
@@ -438,7 +437,7 @@ export async function walletCheckStep(): Promise<void> {
     printStepDone("Verify your wallet has credits", `${fmtCredits(credits)} credits`);
   } else {
     console.log(
-      `${YELLOW}!${RESET} Your wallet has no credits — routing will fail until you reload.`,
+      `${C.yellow}!${C.reset} Your wallet has no credits — routing will fail until you reload.`,
     );
     console.log("  Run `quack wallet reload` to add credits.");
   }

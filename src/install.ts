@@ -25,14 +25,30 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { shouldColor } from "./ui/color.js";
 
 // ---------------------------------------------------------------------------
 // ANSI colors
 // ---------------------------------------------------------------------------
 
 const isTTY: boolean = process.stderr.isTTY ?? false;
+const useColor = isTTY && shouldColor(process.stderr);
 
-const C = isTTY
+// Cursor control (not color) — only meaningful on a TTY.
+const CURSOR = isTTY
+  ? {
+      hide: "\x1b[?25l",
+      show: "\x1b[?25h",
+      clearLine: "\x1b[2K",
+    }
+  : {
+      hide: "",
+      show: "",
+      clearLine: "",
+    };
+
+// Color palette — empty strings when color is off (piped or NO_COLOR).
+const C = useColor
   ? {
       reset: "\x1b[0m",
       bold: "\x1b[1m",
@@ -42,9 +58,6 @@ const C = isTTY
       yellow: "\x1b[33m",
       blue: "\x1b[34m",
       gray: "\x1b[90m",
-      hide: "\x1b[?25l",
-      show: "\x1b[?25h",
-      clearLine: "\x1b[2K",
     }
   : {
       reset: "",
@@ -55,9 +68,6 @@ const C = isTTY
       yellow: "",
       blue: "",
       gray: "",
-      hide: "",
-      show: "",
-      clearLine: "",
     };
 
 // ---------------------------------------------------------------------------
@@ -74,10 +84,10 @@ class Spinner {
   start(msg: string): void {
     this.msg = msg;
     this.stop();
-    if (isTTY) process.stderr.write(C.hide);
+    if (isTTY) process.stderr.write(CURSOR.hide);
     this.timer = setInterval(() => {
       process.stderr.write(
-        `\r${C.clearLine}${C.gray}${FRAMES[this.frame % FRAMES.length]}${C.reset} ${this.msg}`,
+        `\r${CURSOR.clearLine}${C.gray}${FRAMES[this.frame % FRAMES.length]}${C.reset} ${this.msg}`,
       );
       this.frame++;
     }, 80);
@@ -86,21 +96,21 @@ class Spinner {
   succeed(msg?: string): void {
     this.stop();
     process.stderr.write(
-      `\r${C.clearLine}${C.green}✓${C.reset} ${msg ?? this.msg}\n`,
+      `\r${CURSOR.clearLine}${C.green}✓${C.reset} ${msg ?? this.msg}\n`,
     );
   }
 
   fail(msg?: string): void {
     this.stop();
     process.stderr.write(
-      `\r${C.clearLine}${C.red}✗${C.reset} ${msg ?? this.msg}\n`,
+      `\r${CURSOR.clearLine}${C.red}✗${C.reset} ${msg ?? this.msg}\n`,
     );
   }
 
   warn(msg: string): void {
     this.stop();
     process.stderr.write(
-      `\r${C.clearLine}${C.yellow}!${C.reset} ${msg}\n`,
+      `\r${CURSOR.clearLine}${C.yellow}!${C.reset} ${msg}\n`,
     );
   }
 
@@ -109,7 +119,7 @@ class Spinner {
       clearInterval(this.timer);
       this.timer = null;
     }
-    if (isTTY) process.stderr.write(C.show);
+    if (isTTY) process.stderr.write(CURSOR.show);
   }
 }
 

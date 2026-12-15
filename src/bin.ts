@@ -50,6 +50,7 @@ import {
 import { withSpinner } from "./spinner.js";
 import { printBanner, printStepDone } from "./ui/banner.js";
 import { printTable, stripAnsi, type TableColumn } from "./ui/table.js";
+import { palette } from "./ui/color.js";
 import { confirm } from "./ui/confirm.js";
 import { registerWalletCommand, walletCheckStep } from "./wallet.js";
 import {
@@ -66,12 +67,8 @@ import buildInfo from "./build-info.json" with { type: "json" };
 const VERSION = buildInfo.version;
 const BUILD_ID = `${VERSION}+${buildInfo.build} (${buildInfo.commit}${buildInfo.dirty ? "-dirty" : ""})`;
 
-// ANSI colors for status indicators.
-const GREEN = "\x1b[32m";
-const RED = "\x1b[31m";
-const YELLOW = "\x1b[33m";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
+// ANSI colors for status indicators (empty strings when piped).
+const C = palette(process.stdout);
 
 /** Resolve the effective API base from env or stored credentials. */
 function effectiveApiBase(): string {
@@ -199,12 +196,12 @@ function formatRuns(runs: number | null): string {
 function formatVersionState(state: string): string {
   switch (state.toUpperCase()) {
     case "RUNNING":
-      return `${GREEN}${state}${RESET}`;
+      return `${C.green}${state}${C.reset}`;
     case "STAGING":
-      return `${YELLOW}${state}${RESET}`;
+      return `${C.yellow}${state}${C.reset}`;
     case "DEPRECATED":
     case "DEACTIVATED":
-      return `${RED}${state}${RESET}`;
+      return `${C.red}${state}${C.reset}`;
     default:
       return state || "—";
   }
@@ -225,7 +222,7 @@ function familyRows(
   );
   rows.push({
     model: `* ${family.name}`,
-    zdr: zdrStatus === "all" ? "✓" : zdrStatus === "some" ? "~" : "—",
+    zdr: zdrStatus === "all" ? "yes" : zdrStatus === "some" ? "mixed" : "no",
     inputPrice: floor ? formatCreditsPerMillion(floor.input) : "—",
     outputPrice: floor ? formatCreditsPerMillion(floor.output) : "—",
     runs: hasStats ? formatRuns(totalRuns) : "—",
@@ -243,8 +240,8 @@ function familyRows(
       ? `${circuit.owner_username}/${circuit.name}`
       : circuit.name;
     rows.push({
-      model: `  ${connector} ${repo}${unavailable ? ` ${RED}(unavailable)${RESET}` : ""}`,
-      zdr: circuit.zero_data_retention ? "✓" : "—",
+      model: `  ${connector} ${repo}${unavailable ? ` ${C.red}(unavailable)${C.reset}` : ""}`,
+      zdr: circuit.zero_data_retention ? "yes" : "no",
       inputPrice: circuit.pricing
         ? formatCreditsPerMillion(circuit.pricing.input_per_token)
         : "—",
@@ -264,27 +261,33 @@ function familyRows(
 function printModelRows(rows: ModelRow[], long: boolean): void {
   const columns: TableColumn[] = [
     {
-      header: "MODEL",
+      header: "Model",
       values: rows.map((r) => r.model),
       truncatable: !long,
       minWidth: 22,
     },
     {
-      header: "CIRCUIT UID",
+      header: "Circuit Uid",
       // Never truncate: users need the full UID to reference the circuit.
       values: rows.map((r) =>
-        r.circuitUid ? `${DIM}${r.circuitUid}${RESET}` : "",
+        r.circuitUid ? `${C.dim}${r.circuitUid}${C.reset}` : "",
       ),
     },
     { header: "ZDR", values: rows.map((r) => r.zdr) },
-    { header: "STATUS", values: rows.map((r) => r.versionState) },
-    { header: "INPUT", values: rows.map((r) => r.inputPrice) },
-    { header: "OUTPUT", values: rows.map((r) => r.outputPrice) },
-    { header: "RUNS", values: rows.map((r) => r.runs) },
-    { header: "LATENCY", values: rows.map((r) => r.latency) },
-    { header: "SPEED", values: rows.map((r) => r.speed) },
+    { header: "Status", values: rows.map((r) => r.versionState) },
+    { header: "Input", values: rows.map((r) => r.inputPrice) },
+    { header: "Output", values: rows.map((r) => r.outputPrice) },
+    { header: "Runs", values: rows.map((r) => r.runs) },
+    { header: "Latency", values: rows.map((r) => r.latency) },
+    { header: "Speed", values: rows.map((r) => r.speed) },
   ];
   printTable(columns);
+  console.log(
+    `${C.dim}* Auto Route family row. Pricing is the cheapest available circuit, runs are summed across available circuits, latency and speed are the fastest available circuit.${C.reset}`,
+  );
+  console.log(
+    `${C.dim}ZDR yes = zero data retention, no = data retained, mixed = varies by circuit.${C.reset}`,
+  );
 }
 
 
@@ -416,12 +419,12 @@ async function cmdModelsSet(query?: string): Promise<void> {
   if (picked.kind === "auto-route") {
     delete config.default_circuit;
     console.log(
-      `Default model set to ${GREEN}${picked.familyName} (Auto Route)${RESET}.`,
+      `Default model set to ${C.green}${picked.familyName} (Auto Route)${C.reset}.`,
     );
   } else {
     config.default_circuit = picked.circuitUid!;
     console.log(
-      `Default model set to ${GREEN}${picked.label}${RESET} (${picked.circuitUid}).`,
+      `Default model set to ${C.green}${picked.label}${C.reset} (${picked.circuitUid}).`,
     );
   }
   writeConfig(config);
@@ -565,9 +568,9 @@ async function cmdAuthStatus(): Promise<void> {
     // Fall back to user_uid if the API is unreachable.
   }
 
-  console.log(`User:  ${username}`);
-  console.log(`UID:   ${creds.user_uid}`);
-  console.log(`API:   ${creds.api_base}`);
+  console.log(`User ${username}`);
+  console.log(`Uid ${creds.user_uid}`);
+  console.log(`API ${creds.api_base}`);
   const now = Math.floor(Date.now() / 1000);
   const remaining = creds.expires_at - now;
   let expiry: string;
@@ -590,7 +593,7 @@ async function cmdAuthStatus(): Promise<void> {
     });
     expiry = `valid for ${span} (expires ${date})`;
   }
-  console.log(`Token: ${expiry}`);
+  console.log(`Token ${expiry}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -605,11 +608,11 @@ async function cmdAgentList(): Promise<void> {
   const rows = agents.map((agent) => ({
     name:
       defaultAgent === agent.name
-        ? `${agent.name} ${DIM}(default)${RESET}`
+        ? `${agent.name} ${C.dim}(default)${C.reset}`
         : agent.name,
     status: isAgentAvailable(agent)
-      ? `${GREEN}✓ installed${RESET}`
-      : `${RED}✗ not installed${RESET}`,
+      ? `${C.green}✓ installed${C.reset}`
+      : `${C.red}✗ not installed${C.reset}`,
     description: agent.description,
   }));
 
@@ -639,14 +642,14 @@ async function cmdAgentDescribe(name: string): Promise<void> {
   const isDefault = config.default_agent === name;
   const installed = isAgentAvailable(agent);
 
-  console.log(`Name:        ${agent.name}`);
-  console.log(`Description: ${agent.description}`);
-  console.log(`Binary:      ${agent.binary}`);
+  console.log(`Name ${agent.name}`);
+  console.log(`Description ${agent.description}`);
+  console.log(`Binary ${agent.binary}`);
   console.log(
-    `Status:      ${installed ? `${GREEN}✓${RESET} installed` : `${RED}✗${RESET} not installed`}`,
+    `Status ${installed ? `${C.green}✓${C.reset} installed` : `${C.red}✗${C.reset} not installed`}`,
   );
   if (isDefault) {
-    console.log(`Default:     yes`);
+    console.log(`Default yes`);
   }
 }
 
@@ -666,7 +669,7 @@ async function cmdAgentSet(name?: string): Promise<void> {
   const state = readState();
   state.onboarded_agent = true;
   writeState(state);
-  console.log(`Default agent set to ${GREEN}${target}${RESET}.`);
+  console.log(`Default agent set to ${C.green}${target}${C.reset}.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -845,25 +848,25 @@ async function cmdHistory(
       console.error(`Run ${filter} not found in local history.`);
       process.exit(1);
     }
-    console.log(`Run UID:       ${record.run_uid}`);
-    console.log(`Circuit:       ${record.circuit_name} (${record.circuit_uid})`);
-    console.log(`Owner:         ${record.owner_username}`);
-    console.log(`Caller:        ${record.caller_username}`);
-    console.log(`Version UID:   ${record.version_uid}`);
-    console.log(`Status:        ${record.status}`);
-    console.log(`Created:       ${record.created_at}`);
-    console.log(`Completed:     ${record.completed_at}`);
+    console.log(`Run Uid ${record.run_uid}`);
+    console.log(`Circuit ${record.circuit_name} (${record.circuit_uid})`);
+    console.log(`Owner ${record.owner_username}`);
+    console.log(`Caller ${record.caller_username}`);
+    console.log(`Version Uid ${record.version_uid}`);
+    console.log(`Status ${record.status}`);
+    console.log(`Created ${record.created_at}`);
+    console.log(`Completed ${record.completed_at}`);
     if (record.duration_ms !== null) {
-      console.log(`Duration:      ${(record.duration_ms / 1000).toFixed(1)}s`);
+      console.log(`Duration ${(record.duration_ms / 1000).toFixed(1)}s`);
     }
     if (record.cost_credits !== null) {
-      console.log(`Cost:          ${record.cost_credits} credits`);
+      console.log(`Cost ${record.cost_credits} credits`);
     }
     if (record.input_tokens !== null) {
-      console.log(`Input tokens:  ${record.input_tokens}`);
+      console.log(`Input tokens ${record.input_tokens}`);
     }
     if (record.output_tokens !== null) {
-      console.log(`Output tokens:  ${record.output_tokens}`);
+      console.log(`Output tokens ${record.output_tokens}`);
     }
     return;
   }
@@ -887,9 +890,9 @@ async function cmdHistory(
     const isCompleted = r.status === "COMPLETED" || r.status === "Completed";
     const isFailed = r.status === "EXCEPTION" || r.status === "FAILED";
     const statusCol = isCompleted
-      ? `${GREEN}${r.status}${RESET}`
+      ? `${C.green}${r.status}${C.reset}`
       : isFailed
-        ? `${RED}${r.status}${RESET}`
+        ? `${C.red}${r.status}${C.reset}`
         : r.status;
     return {
       runUid: r.run_uid,
@@ -904,14 +907,14 @@ async function cmdHistory(
 
   printTable([
     {
-      header: "RUN UID",
-      values: rows.map((r) => `${DIM}${r.runUid}${RESET}`),
+      header: "Run Uid",
+      values: rows.map((r) => `${C.dim}${r.runUid}${C.reset}`),
     },
-    { header: "CIRCUIT", values: rows.map((r) => r.circuit) },
-    { header: "CALLER", values: rows.map((r) => r.caller) },
-    { header: "STATUS", values: rows.map((r) => r.status) },
-    { header: "COST", values: rows.map((r) => r.cost) },
-    { header: "DURATION", values: rows.map((r) => r.duration) },
+    { header: "Circuit", values: rows.map((r) => r.circuit) },
+    { header: "Caller", values: rows.map((r) => r.caller) },
+    { header: "Status", values: rows.map((r) => r.status) },
+    { header: "Cost", values: rows.map((r) => r.cost) },
+    { header: "Duration", values: rows.map((r) => r.duration) },
   ]);
 }
 

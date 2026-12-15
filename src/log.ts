@@ -8,6 +8,8 @@
  * @module
  */
 
+import { shouldColor } from "./ui/color.js";
+
 export type LogLevel = "info" | "success" | "warn" | "error" | "prompt";
 
 const PREFIX: Record<LogLevel, string> = {
@@ -35,8 +37,7 @@ export interface FormatOptions {
 
 /** Whether colored output should be used for stderr. */
 export function colorEnabled(): boolean {
-  if (process.env.NO_COLOR !== undefined) return false;
-  return process.stderr.isTTY === true;
+  return shouldColor(process.stderr);
 }
 
 /**

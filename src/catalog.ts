@@ -486,23 +486,23 @@ export function formatCircuitDescription(
       : "—";
 
     const lines = [
-      `Family:       ${family.name} (${family.id})`,
-      `Circuit:      ${circuit.owner_username}/${circuit.name}`,
-      `Circuit UID:  ${circuit.circuit_uid}`,
-      `Model:        modelworks/${circuit.model_id}`,
-      `Auto Route:   modelworks/${family.id}`,
-      `Primary:      ${primary}`,
-      `ZDR:          ${circuit.zero_data_retention ? "yes" : "no"}`,
-      `Pricing:      ${pricing}`,
-      `Stats:        ${stats}`,
-      `Description:  ${circuit.description || "—"}`,
+      `Family ${family.name} (${family.id})`,
+      `Circuit ${circuit.owner_username}/${circuit.name}`,
+      `Circuit Uid ${circuit.circuit_uid}`,
+      `Model modelworks/${circuit.model_id}`,
+      `Auto Route modelworks/${family.id}`,
+      `Primary ${primary}`,
+      `ZDR ${circuit.zero_data_retention ? "yes" : "no"}`,
+      `Pricing ${pricing}`,
+      `Stats ${stats}`,
+      `Description ${circuit.description || "—"}`,
     ];
 
     if (defaultCircuit === circuit.circuit_uid) {
-      lines.push("Default:      yes (default_circuit)");
+      lines.push("Default yes (default_circuit)");
     }
     if (!circuit.available) {
-      lines.push(`Status:       unavailable (${circuit.error ?? "unknown"})`);
+      lines.push(`Status unavailable (${circuit.error ?? "unknown"})`);
     }
 
     return lines.join("\n");

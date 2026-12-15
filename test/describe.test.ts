@@ -63,20 +63,20 @@ function makeCatalog(): Catalog {
 test("formatCircuitDescription: includes identity, primary, pricing, and stats", () => {
   const text = formatCircuitDescription(makeCatalog(), "c-abc");
   assert.ok(text);
-  assert.match(text!, /Family:\s+GLM-5\.3 \(glm-5\.3\)/);
-  assert.match(text!, /Circuit:\s+novita\/glm-53/);
-  assert.match(text!, /Circuit UID:\s+c-abc/);
-  assert.match(text!, /Model:\s+modelworks\/glm-5\.3\/novita\/glm-53/);
-  assert.match(text!, /Auto Route:\s+modelworks\/glm-5\.3/);
-  assert.match(text!, /Primary:\s+cv-abc \(RUNNING\)/);
-  assert.match(text!, /ZDR:\s+yes/);
-  assert.match(text!, /Pricing:\s+1\.4 Cr input \/ 4\.4 Cr output per 1M tokens/);
-  assert.match(text!, /Stats:\s+8 runs, 11\.9s avg latency, 97 tok\/s, 100% availability/);
+  assert.match(text!, /Family GLM-5\.3 \(glm-5\.3\)/);
+  assert.match(text!, /Circuit novita\/glm-53/);
+  assert.match(text!, /Circuit Uid c-abc/);
+  assert.match(text!, /Model modelworks\/glm-5\.3\/novita\/glm-53/);
+  assert.match(text!, /Auto Route modelworks\/glm-5\.3/);
+  assert.match(text!, /Primary cv-abc \(RUNNING\)/);
+  assert.match(text!, /ZDR yes/);
+  assert.match(text!, /Pricing 1\.4 Cr input \/ 4\.4 Cr output per 1M tokens/);
+  assert.match(text!, /Stats 8 runs, 11\.9s avg latency, 97 tok\/s, 100% availability/);
 });
 
 test("formatCircuitDescription: marks the project default circuit", () => {
   const text = formatCircuitDescription(makeCatalog(), "c-abc", "c-abc");
-  assert.match(text!, /Default:\s+yes/);
+  assert.match(text!, /Default yes/);
 });
 
 test("formatCircuitDescription: returns null for unknown UID", () => {
