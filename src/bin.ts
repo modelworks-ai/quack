@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * quack — Launch AI coding agents with ModelWorks circuits.
+ * xrouter — Route direct to high-performance datacenters via ModelWorks.
  *
  * @module
  */
@@ -52,6 +52,16 @@ import { printBanner, printStepDone } from "./ui/banner.js";
 import { printTable, stripAnsi, type TableColumn } from "./ui/table.js";
 import { palette } from "./ui/color.js";
 import { confirm } from "./ui/confirm.js";
+import {
+  isJsonMode,
+  isQuietMode,
+  setGlobalFlags,
+} from "./ui/mode.js";
+import {
+  TOP_LEVEL_COMMANDS,
+  scanGlobalArgv,
+  suggestCommand,
+} from "./ui/suggest.js";
 import { registerWalletCommand, walletCheckStep } from "./wallet.js";
 import {
   getAgent,
@@ -78,7 +88,7 @@ function effectiveApiBase(): string {
 /** Force-login guard — exit if not authenticated. */
 function requireAuth(): void {
   if (!loadCredentials()) {
-    console.error("Not logged in. Run `quack auth login` first.");
+    console.error("Not logged in. Run `xrouter auth login` first.");
     process.exit(1);
   }
 }
@@ -88,13 +98,13 @@ function requireAuth(): void {
 // ---------------------------------------------------------------------------
 
 /**
- * `quack init` — the setup wizard. One command, three steps:
+ * `xrouter init` — the setup wizard. One command, three steps:
  *   1. Log in to ModelWorks (skipped when already logged in).
  *   2. Pick a default model.
  *   3. Set the default agent (opencode-only for now).
  *
  * Steps already completed (tracked in state.json) are skipped unless
- * `--force` is given, so re-running `quack init` is always safe.
+ * `--force` is given, so re-running `xrouter init` is always safe.
  */
 async function cmdInit(opts: { force?: boolean }): Promise<void> {
   const force = opts.force ?? false;
@@ -104,10 +114,10 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
     initProject(force);
     if (!loadCredentials()) {
-      console.log("Next: `quack auth login` to connect your ModelWorks account.");
+      console.log("Next: `xrouter auth login` to connect your ModelWorks account.");
     } else {
       console.log(
-        "Config ready. Run `quack init` in an interactive terminal to pick your defaults.",
+        "Config ready. Run `xrouter init` in an interactive terminal to pick your defaults.",
       );
     }
     return;
@@ -132,7 +142,7 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
     console.log(
       `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
         "\n" +
-        "Run `quack init --force` to change your defaults.",
+        "Run `xrouter init --force` to change your defaults.",
     );
     return;
   }
@@ -144,14 +154,14 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
     const yes = await confirm("Log in to ModelWorks now?");
     if (!yes) {
       console.log(
-        "Skipped login. Run `quack auth login` when ready, then `quack init` again to finish setup.",
+        "Skipped login. Run `xrouter auth login` when ready, then `xrouter init` again to finish setup.",
       );
       return;
     }
     const ok = await performLogin();
     if (!ok) {
       console.log(
-        "Login failed. Run `quack auth login` to try again, then `quack init` to finish setup.",
+        "Login failed. Run `xrouter auth login` to try again, then `xrouter init` to finish setup.",
       );
       return;
     }
@@ -282,12 +292,14 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
     { header: "Speed", values: rows.map((r) => r.speed) },
   ];
   printTable(columns);
-  console.log(
-    `${C.dim}* Auto Route family row. Pricing is the cheapest available circuit, runs are summed across available circuits, latency and speed are the fastest available circuit.${C.reset}`,
-  );
-  console.log(
-    `${C.dim}ZDR yes = zero data retention, no = data retained, mixed = varies by circuit.${C.reset}`,
-  );
+  if (!isQuietMode()) {
+    console.log(
+      `${C.dim}* Auto Route family row. Pricing is the cheapest available circuit, runs are summed across available circuits, latency and speed are the fastest available circuit.${C.reset}`,
+    );
+    console.log(
+      `${C.dim}ZDR yes = zero data retention, no = data retained, mixed = varies by circuit.${C.reset}`,
+    );
+  }
 }
 
 
@@ -303,6 +315,11 @@ async function cmdModelsList(opts: {
       refresh: opts.refresh,
     }),
   );
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify(catalog.families, null, 2));
+    return;
+  }
 
   const rows = catalog.families.flatMap((family) => familyRows(family));
   if (rows.length === 0) {
@@ -326,6 +343,10 @@ async function cmdModelsSearch(
   );
 
   const results = searchFamilies(catalog.families, query);
+  if (isJsonMode()) {
+    console.log(JSON.stringify(results, null, 2));
+    return;
+  }
   if (results.length === 0) {
     console.log(`No models match '${query}'.`);
     return;
@@ -360,7 +381,7 @@ async function cmdModelsDescribe(
 
   if (!description) {
     console.error(`Circuit ${circuitUid} is not in the bundled manifest.`);
-    console.error("Run `quack models search <query>` to find a circuit.");
+    console.error("Run `xrouter models search <query>` to find a circuit.");
     process.exit(1);
   }
 
@@ -396,14 +417,14 @@ async function cmdModelsSet(query?: string): Promise<void> {
       });
     } else {
       console.error(`No models match '${query}'.`);
-      console.error("Run `quack models list` to see all models.");
+      console.error("Run `xrouter models list` to see all models.");
       process.exit(1);
     }
   } else {
     if (process.stdin.isTTY !== true) {
       console.error(
-        "`quack models set` needs a query when not interactive.\n" +
-          "Usage: quack models set <model | family | circuit-uid>",
+        "`xrouter models set` needs a query when not interactive.\n" +
+          "Usage: xrouter models set <model | family | circuit-uid>",
       );
       process.exit(1);
     }
@@ -440,7 +461,7 @@ async function cmdModelsSet(query?: string): Promise<void> {
 /**
  * Run the OAuth login flow. Returns true on success; on failure prints
  * the error, sets the exit code, and returns false. Shared by
- * `quack auth login` and the `quack init` wizard.
+ * `xrouter auth login` and the `xrouter init` wizard.
  */
 async function performLogin(apiBase?: string): Promise<boolean> {
   const controller = new AbortController();
@@ -515,13 +536,13 @@ async function performLogin(apiBase?: string): Promise<boolean> {
       log.error(
         "Login timed out after 5 minutes.\n" +
           "No response was received from the browser.\n" +
-          "Run `quack auth login` to try again.",
+          "Run `xrouter auth login` to try again.",
       );
       process.exitCode = 1;
     } else if (err instanceof LoginCancelledError) {
       log.warn(
         "Login cancelled.\n" +
-          "Run `quack auth login` when you're ready to try again.",
+          "Run `xrouter auth login` when you're ready to try again.",
       );
       process.exitCode = 130;
     } else {
@@ -535,7 +556,7 @@ async function performLogin(apiBase?: string): Promise<boolean> {
   }
 }
 
-/** `quack auth login` — log in, then finish setup if it isn't done. */
+/** `xrouter auth login` — log in, then finish setup if it isn't done. */
 async function cmdAuthLogin(apiBase?: string): Promise<void> {
   const ok = await performLogin(apiBase);
   if (ok) await runOnboarding();
@@ -549,7 +570,7 @@ async function cmdAuthLogout(): Promise<void> {
 async function cmdAuthStatus(): Promise<void> {
   const creds = loadCredentials();
   if (!creds) {
-    console.log("Not logged in. Run `quack auth login` first.");
+    console.log("Not logged in. Run `xrouter auth login` first.");
     process.exit(1);
   }
 
@@ -605,6 +626,23 @@ async function cmdAgentList(): Promise<void> {
   const config = readConfig();
   const defaultAgent = config.default_agent;
 
+  if (isJsonMode()) {
+    console.log(
+      JSON.stringify(
+        agents.map((agent) => ({
+          name: agent.name,
+          description: agent.description,
+          binary: agent.binary,
+          installed: isAgentAvailable(agent),
+          default: defaultAgent === agent.name,
+        })),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
   const rows = agents.map((agent) => ({
     name:
       defaultAgent === agent.name
@@ -626,16 +664,18 @@ async function cmdAgentList(): Promise<void> {
     },
   ]);
 
-  console.log(
-    "\nThese agents are built into quack. New agents appear automatically\nwhen you update quack.",
-  );
+  if (!isQuietMode()) {
+    console.log(
+      "\nThese agents are built into xrouter. New agents appear automatically\nwhen you update xrouter.",
+    );
+  }
 }
 
 async function cmdAgentDescribe(name: string): Promise<void> {
   const agent = getAgent(name);
   if (!agent) {
     console.error(`Unknown agent: ${name}`);
-    console.error("Run `quack agent list` to see available agents.");
+    console.error("Run `xrouter agent list` to see available agents.");
     process.exit(1);
   }
   const config = readConfig();
@@ -659,7 +699,7 @@ async function cmdAgentSet(name?: string): Promise<void> {
   const agent = getAgent(target);
   if (!agent) {
     console.error(`Unknown agent: ${target}`);
-    console.error("Run `quack agent list` to see available agents.");
+    console.error("Run `xrouter agent list` to see available agents.");
     process.exit(1);
   }
   const config = ensureProject();
@@ -715,10 +755,10 @@ async function loadLaunchCatalog(apiBase: string): Promise<Catalog> {
 }
 
 // ---------------------------------------------------------------------------
-// Bare `quack` — launch the default agent
+// Bare `xrouter` — launch the default agent
 // ---------------------------------------------------------------------------
 
-async function cmdQuack(opts: {
+async function cmdXrouter(opts: {
   verbose?: boolean;
   debug?: boolean;
 }): Promise<void> {
@@ -733,7 +773,7 @@ async function cmdQuack(opts: {
   } else if (result.message === "__PROMPT__") {
     if (!isInteractive()) {
       console.error(
-        'No default agent set and multiple are installed. Set "default_agent" in ~/.config/quack/config.json.',
+        'No default agent set and multiple are installed. Set "default_agent" in ~/.config/xrouter/config.json.',
       );
       process.exit(1);
     }
@@ -757,7 +797,7 @@ async function cmdQuack(opts: {
   const getAccessToken = () => {
     const c = loadCredentials();
     if (!c) {
-      throw new Error("Not logged in. Run `quack auth login` first.");
+      throw new Error("Not logged in. Run `xrouter auth login` first.");
     }
     return c.access_token;
   };
@@ -786,7 +826,7 @@ async function cmdQuack(opts: {
 }
 
 // ---------------------------------------------------------------------------
-// Agent launch (quack agent opencode / quack agent opencode-desktop)
+// Agent launch (xrouter agent opencode / xrouter agent opencode-desktop)
 // ---------------------------------------------------------------------------
 
 async function cmdAgentLaunch(
@@ -797,7 +837,7 @@ async function cmdAgentLaunch(
   const agent = getAgent(agentName);
   if (!agent) {
     console.error(`Unknown agent: ${agentName}`);
-    console.error("Run `quack agent list` to see available agents.");
+    console.error("Run `xrouter agent list` to see available agents.");
     process.exit(1);
   }
 
@@ -809,7 +849,7 @@ async function cmdAgentLaunch(
   const getAccessToken = () => {
     const c = loadCredentials();
     if (!c) {
-      throw new Error("Not logged in. Run `quack auth login` first.");
+      throw new Error("Not logged in. Run `xrouter auth login` first.");
     }
     return c.access_token;
   };
@@ -848,6 +888,10 @@ async function cmdHistory(
       console.error(`Run ${filter} not found in local history.`);
       process.exit(1);
     }
+    if (isJsonMode()) {
+      console.log(JSON.stringify(record, null, 2));
+      return;
+    }
     console.log(`Run Uid ${record.run_uid}`);
     console.log(`Circuit ${record.circuit_name} (${record.circuit_uid})`);
     console.log(`Owner ${record.owner_username}`);
@@ -877,6 +921,11 @@ async function cmdHistory(
   }
   if (opts.circuit) {
     records = records.filter((r) => r.circuit_uid === opts.circuit);
+  }
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify(records, null, 2));
+    return;
   }
 
   if (records.length === 0) {
@@ -926,14 +975,17 @@ function buildCli(): Command {
   const program = new Command();
 
   program
-    .name("quack")
-    .description("Launch AI coding agents with ModelWorks circuits")
+    .name("xrouter")
+    .description("Route direct to high-performance datacenters via ModelWorks")
     .version(BUILD_ID, "-v, --version")
     .option("--api-base <url>", "Override API base URL")
+    .option("--json", "Output raw JSON (list/search/history/wallet commands)")
+    .option("--quiet", "Suppress hint lines and footnotes")
+    .option("--yes", "Assume yes at confirmation prompts")
     .option("--verbose", "Verbose output (proxy request logging)")
     .option(
       "--debug",
-      "Debug mode (full proxy request/response logging to ~/.config/quack/debug.log)",
+      "Debug mode (full proxy request/response logging to ~/.config/xrouter/debug.log)",
     )
     .helpOption("-h, --help", "Show help")
     // Wrong commands should teach the user what to do next.
@@ -1077,10 +1129,10 @@ function buildCli(): Command {
   // wallet group (balance / transactions / reload)
   registerWalletCommand(program);
 
-  // Bare `quack` — launch the default agent.
+  // Bare `xrouter` — launch the default agent.
   program.action(async (opts) => {
     requireAuth();
-    await cmdQuack(opts);
+    await cmdXrouter(opts);
   });
 
   return program;
@@ -1096,7 +1148,27 @@ async function main(): Promise<void> {
 
   const apiBaseIdx = argv.indexOf("--api-base");
   if (apiBaseIdx !== -1 && apiBaseIdx + 1 < argv.length) {
-    process.env.QUACK_API_BASE = argv[apiBaseIdx + 1];
+    process.env.XROUTER_API_BASE = argv[apiBaseIdx + 1];
+  }
+
+  // The bare-launch default action (below) absorbs any unknown token as
+  // agent args, so Commander's own did-you-mean never fires for typos at
+  // the top level. Catch them before parsing: seed the global output
+  // flags from argv, and reject unknown top-level commands with a
+  // did-you-mean suggestion.
+  const scan = scanGlobalArgv(argv);
+  setGlobalFlags(scan);
+  if (
+    scan.firstPositional !== null &&
+    !TOP_LEVEL_COMMANDS.includes(scan.firstPositional)
+  ) {
+    const suggestion = suggestCommand(scan.firstPositional, TOP_LEVEL_COMMANDS);
+    console.error(`Unknown command '${scan.firstPositional}'.`);
+    if (suggestion) {
+      console.error(`Did you mean '${suggestion}'?`);
+    }
+    console.error("Run `xrouter --help` to see the available commands.");
+    process.exit(1);
   }
 
   try {

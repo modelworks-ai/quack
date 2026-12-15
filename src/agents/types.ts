@@ -4,7 +4,7 @@
  * @module
  */
 
-import type { Catalog, QuackConfig } from "../types.js";
+import type { Catalog, XrouterConfig } from "../types.js";
 
 /** Options passed to {@link Agent.buildConfig} and {@link Agent.launch}. */
 export interface AgentContext {
@@ -17,7 +17,7 @@ export interface AgentContext {
   /** The resolved model catalog (bundled manifest + API metadata). */
   catalog: Catalog;
   /** The project's committable config (default_agent, default_circuit). */
-  config: QuackConfig;
+  config: XrouterConfig;
 }
 
 /** Options for {@link Agent.launch}. */
@@ -26,7 +26,7 @@ export interface LaunchOptions {
   args: string[];
   /** If true, log proxy requests to stderr. */
   verbose: boolean;
-  /** If true, log full proxy request/response details to ~/.config/quack/debug.log. */
+  /** If true, log full proxy request/response details to ~/.config/xrouter/debug.log. */
   debug: boolean;
   /** If true, print the config and exit without launching. */
   print: boolean;
@@ -40,9 +40,9 @@ export interface LaunchResult {
 
 /** A built-in agent plugin. */
 export interface Agent {
-  /** Short name used as the `quack <name>` command (e.g. `"opencode"`). */
+  /** Short name used as the `xrouter <name>` command (e.g. `"opencode"`). */
   name: string;
-  /** One-line description shown in `quack agent list`. */
+  /** One-line description shown in `xrouter agent list`. */
   description: string;
   /** The binary name to look for on PATH (e.g. `"opencode"`). */
   binary: string;

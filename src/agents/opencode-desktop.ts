@@ -331,19 +331,19 @@ const desktopTarget: OpenCodeSessionTarget = {
       activeRestore = injectDesktopConfig(r.cli, configFile);
       if (!activeRestore) {
         console.error(
-          "[quack] warning: could not configure OpenCode Desktop's background service; models may not appear until it restarts.",
+          "[xrouter] warning: could not configure OpenCode Desktop's background service; models may not appear until it restarts.",
         );
       }
     } else {
       console.error(
-        "[quack] warning: could not find OpenCode's CLI; relying on the app launch environment.",
+        "[xrouter] warning: could not find OpenCode's CLI; relying on the app launch environment.",
       );
     }
 
     const env = {
       OPENCODE_CONFIG: configFile,
       OPENCODE_CONFIG_CONTENT: "",
-      QUACK_API_KEY: "quack",
+      XROUTER_API_KEY: "xrouter",
     };
 
     if (r.app.platform === "darwin") {

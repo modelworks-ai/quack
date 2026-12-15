@@ -5,6 +5,7 @@ import { Command } from "commander";
 
 import { saveCredentials } from "../src/auth.js";
 import { registerWalletCommand, walletCheckStep } from "../src/wallet.js";
+import { resetGlobalFlags, setGlobalFlags } from "../src/ui/mode.js";
 import type { Credentials } from "../src/types.js";
 import { mockFetch, withTempConfigHome, type MockResponse } from "./helpers.js";
 
@@ -21,12 +22,12 @@ const testCreds: Credentials = {
 function setupLoggedIn(): { cleanup: () => void } {
   const config = withTempConfigHome();
   saveCredentials(testCreds);
-  const prevEnv = process.env.QUACK_API_BASE;
-  process.env.QUACK_API_BASE = "http://wallet.test";
+  const prevEnv = process.env.XROUTER_API_BASE;
+  process.env.XROUTER_API_BASE = "http://wallet.test";
   return {
     cleanup: () => {
-      if (prevEnv === undefined) delete process.env.QUACK_API_BASE;
-      else process.env.QUACK_API_BASE = prevEnv;
+      if (prevEnv === undefined) delete process.env.XROUTER_API_BASE;
+      else process.env.XROUTER_API_BASE = prevEnv;
       config.cleanup();
     },
   };
@@ -35,12 +36,12 @@ function setupLoggedIn(): { cleanup: () => void } {
 /** Wire up an isolated config home with nobody logged in. */
 function setupLoggedOut(): { cleanup: () => void } {
   const config = withTempConfigHome();
-  const prevEnv = process.env.QUACK_API_BASE;
-  process.env.QUACK_API_BASE = "http://wallet.test";
+  const prevEnv = process.env.XROUTER_API_BASE;
+  process.env.XROUTER_API_BASE = "http://wallet.test";
   return {
     cleanup: () => {
-      if (prevEnv === undefined) delete process.env.QUACK_API_BASE;
-      else process.env.QUACK_API_BASE = prevEnv;
+      if (prevEnv === undefined) delete process.env.XROUTER_API_BASE;
+      else process.env.XROUTER_API_BASE = prevEnv;
       config.cleanup();
     },
   };
@@ -89,7 +90,7 @@ function walletProgram(): Command {
 }
 
 // ---------------------------------------------------------------------------
-// walletCheckStep (quack init step)
+// walletCheckStep (xrouter init step)
 // ---------------------------------------------------------------------------
 
 test("walletCheckStep: prints a ✓ step with the balance when funded", async () => {
@@ -121,7 +122,7 @@ test("walletCheckStep: 404 means no wallet — warns and hints reload", async ()
     await walletCheckStep();
     const out = plain(log.lines.join("\n"));
     assert.match(out, /no credits/);
-    assert.match(out, /quack wallet reload/);
+    assert.match(out, /xrouter wallet reload/);
     assert.doesNotMatch(out, /✓/);
   } finally {
     log.restore();
@@ -144,7 +145,7 @@ test("walletCheckStep: bows out with a note when there is no token", async () =>
 });
 
 // ---------------------------------------------------------------------------
-// quack wallet balance
+// xrouter wallet balance
 // ---------------------------------------------------------------------------
 
 test("wallet balance: renders credits, overrage, and earnings", async () => {
@@ -181,7 +182,7 @@ test("wallet balance: 404 renders zero credits and the reload hint", async () =>
     const out = plain(log.lines.join("\n"));
     assert.match(out, /Credits\s+0/);
     assert.match(out, /no credits/);
-    assert.match(out, /quack wallet reload/);
+    assert.match(out, /xrouter wallet reload/);
   } finally {
     log.restore();
     mock.cleanup();
@@ -190,7 +191,7 @@ test("wallet balance: 404 renders zero credits and the reload hint", async () =>
 });
 
 // ---------------------------------------------------------------------------
-// quack wallet transactions
+// xrouter wallet transactions
 // ---------------------------------------------------------------------------
 
 test("wallet transactions: renders rows and the pagination footer", async () => {
@@ -232,7 +233,7 @@ test("wallet transactions: renders rows and the pagination footer", async () => 
     assert.ok(!out.includes("Circuit run"));
     assert.ok(!out.includes("c-test"));
     assert.match(out, /2 transactions — page 1 of 1/);
-    assert.match(out, /quack wallet transactions describe/);
+    assert.match(out, /xrouter wallet transactions describe/);
     assert.equal(mock.calls.length, 1);
     assert.ok(!mock.calls[0].url.includes("transaction_type"));
   } finally {
@@ -279,7 +280,7 @@ test("wallet transactions: --type DEBIT maps to the API enum", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// quack wallet transactions describe
+// xrouter wallet transactions describe
 // ---------------------------------------------------------------------------
 
 test("wallet transactions describe: renders full details for a run deduction", async () => {
@@ -402,7 +403,7 @@ test("wallet transactions describe: requires a uid argument", async () => {
 });
 
 // ---------------------------------------------------------------------------
-// quack wallet reload
+// xrouter wallet reload
 // ---------------------------------------------------------------------------
 
 const packsPayload = [
@@ -490,6 +491,109 @@ test("wallet reload: no saved card — offers browser checkout and aborts on dec
   } finally {
     log.restore();
     stdin.restore();
+    mock.cleanup();
+    config.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// global flags: --json / --quiet
+// ---------------------------------------------------------------------------
+
+test("wallet balance: --json emits the raw wallet payload", async () => {
+  const config = setupLoggedIn();
+  const wallet = { credits: 42, overrage: "1.5", earnings: "0.25" };
+  const mock = mockFetch({
+    "GET /api/user/wallet": envelope(wallet),
+  });
+  const log = captureLog();
+  setGlobalFlags({ json: true });
+  try {
+    await walletProgram().parseAsync(["wallet", "balance"], { from: "user" });
+    assert.deepEqual(JSON.parse(log.lines.join("\n")), wallet);
+  } finally {
+    resetGlobalFlags();
+    log.restore();
+    mock.cleanup();
+    config.cleanup();
+  }
+});
+
+test("wallet balance: --json on a 404 emits JSON null, not the hint table", async () => {
+  const config = setupLoggedIn();
+  const mock = mockFetch({
+    "GET /api/user/wallet": { status: 404, json: { status: "error" } },
+  });
+  const log = captureLog();
+  setGlobalFlags({ json: true });
+  try {
+    await walletProgram().parseAsync(["wallet"], { from: "user" });
+    assert.equal(JSON.parse(log.lines.join("\n")), null);
+    assert.ok(!plain(log.lines.join("\n")).includes("xrouter wallet reload"));
+  } finally {
+    resetGlobalFlags();
+    log.restore();
+    mock.cleanup();
+    config.cleanup();
+  }
+});
+
+test("wallet transactions: --json emits { transactions, meta }", async () => {
+  const config = setupLoggedIn();
+  const transactions = [
+    {
+      uid: "uwt-aaaaaaaaaaaaaaaaaaaaaaaa",
+      description: "Credit pack purchase",
+      transaction_type: "CREDIT",
+      credits: "20",
+      created_at: "2026-12-14T01:02:03Z",
+    },
+  ];
+  const meta = { total_count: 1, page: 1, limit: 10 };
+  const mock = mockFetch({
+    "GET /api/wallets/transactions": envelope(transactions, meta),
+  });
+  const log = captureLog();
+  setGlobalFlags({ json: true });
+  try {
+    await walletProgram().parseAsync(["wallet", "transactions"], { from: "user" });
+    assert.deepEqual(JSON.parse(log.lines.join("\n")), { transactions, meta });
+  } finally {
+    resetGlobalFlags();
+    log.restore();
+    mock.cleanup();
+    config.cleanup();
+  }
+});
+
+test("wallet transactions: --quiet keeps the table, drops the hint lines", async () => {
+  const config = setupLoggedIn();
+  const mock = mockFetch({
+    "GET /api/wallets/transactions": envelope(
+      [
+        {
+          uid: "uwt-aaaaaaaaaaaaaaaaaaaaaaaa",
+          transaction_type: "CREDIT",
+          credits: "20",
+          created_at: "2026-12-14T01:02:03Z",
+        },
+      ],
+      { total_count: 1, page: 1, limit: 10 },
+    ),
+  });
+  const log = captureLog();
+  setGlobalFlags({ quiet: true });
+  try {
+    await walletProgram().parseAsync(["wallet", "transactions"], { from: "user" });
+    const out = plain(log.lines.join("\n"));
+    // Data stays.
+    assert.match(out, /uwt-aaaaaaaaaaaaaaaaaaaaaaaa/);
+    // Hints go.
+    assert.ok(!out.includes("1 transaction"));
+    assert.ok(!out.includes("xrouter wallet transactions describe"));
+  } finally {
+    resetGlobalFlags();
+    log.restore();
     mock.cleanup();
     config.cleanup();
   }

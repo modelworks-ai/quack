@@ -1,10 +1,10 @@
 {
-  "name": "@modelworks/quack",
+  "name": "@modelworks/xrouter",
   "version": "0.3.28",
-  "description": "Launch AI coding agents (OpenCode, and more) with a bundled catalog of ModelWorks circuits. OAuth login, family routing, local auth-injecting proxy, and run history.",
+  "description": "Route direct to high-performance datacenters via ModelWorks. OAuth login, family routing, local auth-injecting proxy, bundled model catalog, and run history.",
   "type": "module",
   "bin": {
-    "quack": "dist/bin.js"
+    "xrouter": "dist/bin.js"
   },
   "engines": {
     "node": ">=18"

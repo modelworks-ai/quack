@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# quack installer — bash bootstrap phase.
+# xrouter installer — bash bootstrap phase.
 #
 # This script does the minimum needed to get Node running, then hands off
 # to the Node installer (dist/install.js inside the npm tarball) which
@@ -17,16 +17,16 @@
 # Environment:
 #   NONINTERACTIVE=1          Skip confirmation prompt
 #   CI=1                      Implies NONINTERACTIVE
-#   QUACK_NODE_VERSION        Override bundled Node version (default: 22.19.0)
+#   XROUTER_NODE_VERSION        Override bundled Node version (default: 22.19.0)
 #
 set -euo pipefail
 
-APP=quack
-PACKAGE_NAME="@modelworks/quack"
-INSTALL_DIR="$HOME/.quack"
+APP=xrouter
+PACKAGE_NAME="@modelworks/xrouter"
+INSTALL_DIR="$HOME/.xrouter"
 NODE_DIR="$INSTALL_DIR/node"
 
-BUNDLED_NODE_VERSION="${QUACK_NODE_VERSION:-22.19.0}"
+BUNDLED_NODE_VERSION="${XROUTER_NODE_VERSION:-22.19.0}"
 
 # Terminal colors (disabled when not a TTY).
 if [ -t 1 ]; then
@@ -88,7 +88,7 @@ retry() {
 
 usage() {
   cat <<EOF
-quack Installer
+xrouter Installer
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash
@@ -101,7 +101,7 @@ Options:
 Environment:
   NONINTERACTIVE=1          Install without prompting
   CI=1                      Implies NONINTERACTIVE
-  QUACK_NODE_VERSION        Override bundled Node version (default: ${BUNDLED_NODE_VERSION})
+  XROUTER_NODE_VERSION        Override bundled Node version (default: ${BUNDLED_NODE_VERSION})
 EOF
 }
 
@@ -228,7 +228,7 @@ else
     node_filename="node-v${BUNDLED_NODE_VERSION}-${os}-${arch}.tar.xz"
     node_url="https://nodejs.org/dist/v${BUNDLED_NODE_VERSION}/${node_filename}"
 
-    tmp_node_dir="${TMPDIR:-/tmp}/quack_node_$$"
+    tmp_node_dir="${TMPDIR:-/tmp}/xrouter_node_$$"
     mkdir -p "$tmp_node_dir"
 
     if ! retry 3 curl -fsL -o "$tmp_node_dir/$node_filename" "$node_url"; then
@@ -260,7 +260,7 @@ if [ -z "$requested_version" ]; then
   [ -z "$specific_version" ] || [ -z "$tarball_url" ] && abort "Failed to fetch latest version from npm registry."
 else
   specific_version="${requested_version#v}"
-  tarball_url="https://registry.npmjs.org/${PACKAGE_NAME}/-/quack-${specific_version}.tgz"
+  tarball_url="https://registry.npmjs.org/${PACKAGE_NAME}/-/xrouter-${specific_version}.tgz"
 fi
 
 # ---------------------------------------------------------------------------
@@ -270,7 +270,7 @@ fi
 if [ -z "${NONINTERACTIVE-}" ]; then
   printf "\n"
   ohai "This script will install:"
-  echo "  ${INSTALL_DIR}/bin/quack"
+  echo "  ${INSTALL_DIR}/bin/xrouter"
   echo "  ${INSTALL_DIR}/dist/"
   [ -n "$BUNDLED_NODE_FLAG" ] && echo "  ${NODE_DIR}/node (bundled)"
   printf "\n"
@@ -351,11 +351,11 @@ download_with_progress() {
 
 ohai "Downloading ${APP} ${specific_version}..."
 
-tmp_dir="${TMPDIR:-/tmp}/quack_install_$$"
+tmp_dir="${TMPDIR:-/tmp}/xrouter_install_$$"
 mkdir -p "$tmp_dir"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-filename="quack-${specific_version}.tgz"
+filename="xrouter-${specific_version}.tgz"
 
 if ! download_with_progress "$tarball_url" "$tmp_dir/$filename"; then
   curl -f -# -L -o "$tmp_dir/$filename" "$tarball_url"

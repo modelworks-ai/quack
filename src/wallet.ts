@@ -1,9 +1,9 @@
 /**
- * `quack wallet` — wallet balance, transaction history, and reload.
+ * `xrouter wallet` — wallet balance, transaction history, and reload.
  *
  * ModelWorks routing only works when the account's wallet balance is
  * above zero, so the CLI surfaces the balance everywhere it matters:
- * `quack init` checks it as a setup step, and this namespace lets you
+ * `xrouter init` checks it as a setup step, and this namespace lets you
  * inspect (`balance`, `transactions`) and top up (`reload`) directly.
  *
  * @module
@@ -28,6 +28,7 @@ import { printTable } from "./ui/table.js";
 import { confirm } from "./ui/confirm.js";
 import { printStepDone } from "./ui/banner.js";
 import { fuzzySelect, type ModelCandidate } from "./ui/picker.js";
+import { isJsonMode, isQuietMode } from "./ui/mode.js";
 
 // ANSI colors for status indicators.
 import { palette } from "./ui/color.js";
@@ -75,19 +76,25 @@ function printBalance(wallet: ApiWallet | null): void {
     console.log(
       `  ${C.yellow}!${C.reset} Your wallet has no credits — routing will fail until you reload.`,
     );
-    console.log("  Run `quack wallet reload` to add credits.");
+    if (!isQuietMode()) {
+      console.log("  Run `xrouter wallet reload` to add credits.");
+    }
   }
   console.log(`${label("Overage")}${fmtCredits(overrage)}`);
   console.log(`${label("Earnings")}${fmtCredits(earnings)}`);
 }
 
-/** `quack wallet` / `quack wallet balance` — show the current balance. */
+/** `xrouter wallet` / `xrouter wallet balance` — show the current balance. */
 async function cmdBalance(): Promise<void> {
   const token = await requireToken();
   const apiBase = getApiBase();
   const wallet = await withSpinner("Fetching wallet…", () =>
     getWallet(apiBase, token),
   );
+  if (isJsonMode()) {
+    console.log(JSON.stringify(wallet, null, 2));
+    return;
+  }
   printBalance(wallet);
 }
 
@@ -128,7 +135,7 @@ function formatTxCredits(tx: { transaction_type?: string; credits: number | stri
   }
 }
 
-/** `quack wallet transactions` — paged transaction history table. */
+/** `xrouter wallet transactions` — paged transaction history table. */
 async function cmdTransactions(opts: {
   page?: number;
   limit?: number;
@@ -143,6 +150,11 @@ async function cmdTransactions(opts: {
       transaction_type: opts.type ? resolveTypeFilter(opts.type) : undefined,
     }),
   );
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify({ transactions, meta }, null, 2));
+    return;
+  }
 
   if (transactions.length === 0) {
     console.log("No transactions found.");
@@ -175,12 +187,14 @@ async function cmdTransactions(opts: {
   const page = meta.page ?? opts.page ?? 1;
   const limit = meta.limit ?? opts.limit ?? transactions.length;
   const pages = limit > 0 ? Math.ceil(total / limit) : 1;
-  console.log(
-    `${C.dim}${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}${C.reset}`,
-  );
-  console.log(
-    `${C.dim}Run \`quack wallet transactions describe <txn-id>\` for full details.${C.reset}`,
-  );
+  if (!isQuietMode()) {
+    console.log(
+      `${C.dim}${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}${C.reset}`,
+    );
+    console.log(
+      `${C.dim}Run \`xrouter wallet transactions describe <txn-id>\` for full details.${C.reset}`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +232,7 @@ function fmtTimestamp(iso: string | undefined): string {
   return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
-/** `quack wallet transactions describe <uid>` — full detail view. */
+/** `xrouter wallet transactions describe <uid>` — full detail view. */
 async function cmdDescribe(uid: string): Promise<void> {
   const token = await requireToken();
   const apiBase = getApiBase();
@@ -349,10 +363,10 @@ async function reloadInBrowser(
   const url = `https://checkout.stripe.com/c/pay/${sessionId}`;
   openBrowser(url);
   console.log(`  Opened Stripe checkout for ${fmtMoney(pack.amount_cents)}.`);
-  console.log("  Complete the payment in your browser, then check `quack wallet balance`.");
+  console.log("  Complete the payment in your browser, then check `xrouter wallet balance`.");
 }
 
-/** `quack wallet reload [product]` — buy credits. */
+/** `xrouter wallet reload [product]` — buy credits. */
 async function cmdReload(product?: string): Promise<void> {
   const token = await requireToken();
   const apiBase = getApiBase();
@@ -415,7 +429,7 @@ async function cmdReload(product?: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * The `quack init` wallet step: verify the account has credits, since
+ * The `xrouter init` wallet step: verify the account has credits, since
  * routing fails on an empty wallet. Prints ✓ when funded, a warning
  * with a reload hint when not.
  */
@@ -439,7 +453,7 @@ export async function walletCheckStep(): Promise<void> {
     console.log(
       `${C.yellow}!${C.reset} Your wallet has no credits — routing will fail until you reload.`,
     );
-    console.log("  Run `quack wallet reload` to add credits.");
+    console.log("  Run `xrouter wallet reload` to add credits.");
   }
 }
 
@@ -453,9 +467,9 @@ export function registerWalletCommand(program: Command): void {
     "Wallet balance, transactions, and reload",
   );
 
-  // Bare `quack wallet` = balance (same convention as bare `quack agent`).
+  // Bare `xrouter wallet` = balance (same convention as bare `xrouter agent`).
   // No second `.description()` here — it would overwrite the namespace
-  // description in `quack wallet --help`.
+  // description in `xrouter wallet --help`.
   wallet.action(() => cmdBalance());
 
   wallet

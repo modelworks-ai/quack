@@ -3,7 +3,7 @@
  *
  * clig.dev: color is a courtesy for humans on a TTY — never emit ANSI
  * into pipes, always honor `NO_COLOR`, and let `FORCE_COLOR` override
- * detection (for CI logs and tests). Every output surface in quack
+ * detection (for CI logs and tests). Every output surface in xrouter
  * picks its palette from here so piped output stays clean.
  *
  * @module

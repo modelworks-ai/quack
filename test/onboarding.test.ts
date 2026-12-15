@@ -17,7 +17,7 @@ import { test } from "node:test";
 
 import { runOnboarding } from "../src/onboarding.js";
 import type { Catalog } from "../src/types.js";
-import { withQuackConfigHome } from "./helpers.js";
+import { withXrouterConfigHome } from "./helpers.js";
 import {
   readConfig,
   readState,
@@ -31,11 +31,11 @@ import type { ModelCandidate } from "../src/ui/picker.js";
 // ---------------------------------------------------------------------------
 
 /**
- * Run `fn` inside a fresh, isolated quack config home (XDG temp dir),
+ * Run `fn` inside a fresh, isolated xrouter config home (XDG temp dir),
  * cleaning up afterwards regardless of outcome.
  */
 async function inConfigHome(fn: () => Promise<void>): Promise<void> {
-  const { cleanup } = withQuackConfigHome();
+  const { cleanup } = withXrouterConfigHome();
   try {
     await fn();
   } finally {

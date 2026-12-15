@@ -22,7 +22,10 @@ export interface TableColumn {
 
 /** Print a formatted table with dynamic column widths that fit the terminal. */
 export function printTable(columns: TableColumn[]): void {
-  const termWidth = process.stdout.columns ?? 80;
+  // Piped stdout has no column count (undefined), so fall back to an
+  // infinite width: piped output keeps natural column widths and is
+  // never truncated — machines and `less` get the full data.
+  const termWidth = process.stdout.columns ?? Number.POSITIVE_INFINITY;
   const gap = 2;
   const numCols = columns.length;
   const totalGap = (numCols - 1) * gap;
@@ -75,7 +78,10 @@ export function printTable(columns: TableColumn[]): void {
 
   const separator = widths.map((w) => "─".repeat(w)).join("  ");
 
-  console.log(headerRow);
+  // Trailing whitespace helps nobody: piped output stays clean and diffable.
+  const trimTrail = (s: string): string => s.replace(/\s+$/, "");
+
+  console.log(trimTrail(headerRow));
   console.log(separator);
 
   const numRows = Math.max(...columns.map((c) => c.values.length));
@@ -89,6 +95,6 @@ export function printTable(columns: TableColumn[]): void {
       }
       return val + " ".repeat(w - plainLen);
     });
-    console.log(cells.join("  "));
+    console.log(trimTrail(cells.join("  ")));
   }
 }

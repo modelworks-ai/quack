@@ -5,7 +5,9 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 
 import {
@@ -18,6 +20,8 @@ import {
   credentialsPath,
   clientPath,
   getApiBase,
+  loadCredentials,
+  migrateLegacyConfig,
   waitForCallback,
 } from "../src/auth.js";
 import type { Credentials } from "../src/types.js";
@@ -76,19 +80,81 @@ test("generateState: produces different values", () => {
 test("getConfigDir: uses XDG_CONFIG_HOME when set", () => {
   const { dir, cleanup } = withTempConfigHome();
   try {
-    assert.equal(getConfigDir(), `${dir}/quack`);
+    assert.equal(getConfigDir(), `${dir}/xrouter`);
   } finally {
     cleanup();
   }
 });
 
-test("getConfigDir: falls back to ~/.config/quack", () => {
+test("getConfigDir: falls back to ~/.config/xrouter", () => {
   const { cleanup } = withTempConfigHome();
   // with XDG unset, should use homedir
   delete process.env.XDG_CONFIG_HOME;
   try {
-    const expected = `${process.env.HOME}/.config/quack`;
+    const expected = `${process.env.HOME}/.config/xrouter`;
     assert.equal(getConfigDir(), expected);
+  } finally {
+    cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Legacy (pre-rename) config migration
+// ---------------------------------------------------------------------------
+
+test("migrateLegacyConfig: copies quack credentials and client to xrouter", () => {
+  const { dir, cleanup } = withTempConfigHome();
+  try {
+    fs.mkdirSync(path.join(dir, "quack"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "quack", "credentials.json"), "{}");
+    fs.writeFileSync(path.join(dir, "quack", "client.json"), "{}");
+    migrateLegacyConfig();
+    assert.ok(fs.existsSync(path.join(dir, "xrouter", "credentials.json")));
+    assert.ok(fs.existsSync(path.join(dir, "xrouter", "client.json")));
+  } finally {
+    cleanup();
+  }
+});
+
+test("migrateLegacyConfig: no-op when the new location already has credentials", () => {
+  const { dir, cleanup } = withTempConfigHome();
+  try {
+    fs.mkdirSync(path.join(dir, "xrouter"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "xrouter", "credentials.json"), '{"new":1}');
+    fs.mkdirSync(path.join(dir, "quack"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "quack", "credentials.json"), '{"old":1}');
+    migrateLegacyConfig();
+    const kept = JSON.parse(
+      fs.readFileSync(path.join(dir, "xrouter", "credentials.json"), "utf8"),
+    );
+    assert.deepEqual(kept, { new: 1 });
+  } finally {
+    cleanup();
+  }
+});
+
+test("migrateLegacyConfig: no legacy dir is a silent no-op", () => {
+  const { cleanup } = withTempConfigHome();
+  try {
+    migrateLegacyConfig();
+    assert.equal(loadCredentials(), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("loadCredentials: picks up migrated credentials from the quack dir", () => {
+  const { dir, cleanup } = withTempConfigHome();
+  try {
+    fs.mkdirSync(path.join(dir, "quack"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "quack", "credentials.json"),
+      JSON.stringify({ access_token: "tok", api_base: "https://example.test" }),
+    );
+    const creds = loadCredentials();
+    assert.ok(creds);
+    assert.equal(creds.access_token, "tok");
+    assert.ok(fs.existsSync(path.join(dir, "xrouter", "credentials.json")));
   } finally {
     cleanup();
   }
@@ -117,30 +183,30 @@ test("clientPath: ends with client.json", () => {
 // ---------------------------------------------------------------------------
 
 test("getApiBase: env var takes precedence", () => {
-  const prev = process.env.QUACK_API_BASE;
-  process.env.QUACK_API_BASE = "https://custom.example.com";
+  const prev = process.env.XROUTER_API_BASE;
+  process.env.XROUTER_API_BASE = "https://custom.example.com";
   try {
     assert.equal(getApiBase(), "https://custom.example.com");
   } finally {
-    if (prev === undefined) delete process.env.QUACK_API_BASE;
-    else process.env.QUACK_API_BASE = prev;
+    if (prev === undefined) delete process.env.XROUTER_API_BASE;
+    else process.env.XROUTER_API_BASE = prev;
   }
 });
 
 test("getApiBase: strips trailing slash", () => {
-  const prev = process.env.QUACK_API_BASE;
-  process.env.QUACK_API_BASE = "https://custom.example.com/";
+  const prev = process.env.XROUTER_API_BASE;
+  process.env.XROUTER_API_BASE = "https://custom.example.com/";
   try {
     assert.equal(getApiBase(), "https://custom.example.com");
   } finally {
-    if (prev === undefined) delete process.env.QUACK_API_BASE;
-    else process.env.QUACK_API_BASE = prev;
+    if (prev === undefined) delete process.env.XROUTER_API_BASE;
+    else process.env.XROUTER_API_BASE = prev;
   }
 });
 
 test("getApiBase: falls back to stored credentials api_base", () => {
-  const prev = process.env.QUACK_API_BASE;
-  delete process.env.QUACK_API_BASE;
+  const prev = process.env.XROUTER_API_BASE;
+  delete process.env.XROUTER_API_BASE;
   try {
     const creds: Credentials = {
       access_token: "x",
@@ -152,19 +218,19 @@ test("getApiBase: falls back to stored credentials api_base", () => {
     };
     assert.equal(getApiBase(creds), "https://stored.example.com");
   } finally {
-    if (prev === undefined) delete process.env.QUACK_API_BASE;
-    else process.env.QUACK_API_BASE = prev;
+    if (prev === undefined) delete process.env.XROUTER_API_BASE;
+    else process.env.XROUTER_API_BASE = prev;
   }
 });
 
 test("getApiBase: defaults to modelworks.ai", () => {
-  const prev = process.env.QUACK_API_BASE;
-  delete process.env.QUACK_API_BASE;
+  const prev = process.env.XROUTER_API_BASE;
+  delete process.env.XROUTER_API_BASE;
   try {
     assert.equal(getApiBase(null), "https://modelworks.ai");
   } finally {
-    if (prev === undefined) delete process.env.QUACK_API_BASE;
-    else process.env.QUACK_API_BASE = prev;
+    if (prev === undefined) delete process.env.XROUTER_API_BASE;
+    else process.env.XROUTER_API_BASE = prev;
   }
 });
 
