@@ -4,13 +4,11 @@
  * @module
  */
 
-/**
- * Stored OAuth credentials for the authenticated user.
- *
- * Persisted at `~/.config/quack/credentials.json` (chmod 0600).
- * The `api_base` field is stored here so token refresh hits the
- * right server (supports `QUACK_API_BASE` / `--api-base` overrides).
- */
+// ---------------------------------------------------------------------------
+// Auth
+// ---------------------------------------------------------------------------
+
+/** Stored OAuth credentials for the authenticated user (`~/.config/quack/credentials.json`). */
 export interface Credentials {
   access_token: string;
   refresh_token: string;
@@ -22,162 +20,172 @@ export interface Credentials {
   api_base: string;
 }
 
-/**
- * Dynamic Client Registration record.
- *
- * Persisted at `~/.config/quack/client.json`. Created once on first
- * `quack login`, reused on subsequent logins.
- */
+/** Dynamic Client Registration record (`~/.config/quack/client.json`). */
 export interface ClientRegistration {
   client_id: string;
 }
 
-/**
- * One entry in `.quack/config.json`'s `circuits` array.
- *
- * Committable and shareable across a team — contains only public
- * metadata, no user-specific state.
- */
-export interface CircuitConfigEntry {
-  url: string;
+// ---------------------------------------------------------------------------
+// Manifest (bundled catalog)
+// ---------------------------------------------------------------------------
+
+export type RoutingStrategy =
+  | "balanced"
+  | "cheapest"
+  | "fastest"
+  | "reliable"
+  | "weighted"
+  | "random"
+  | "round-robin";
+
+/** Optional request-body optimization before forwarding to a circuit. */
+export type InputOptimizerName = "none" | "llmtrim";
+
+/** Model metadata that belongs to a family rather than a single circuit. */
+export interface ModelMeta {
+  context?: number;
+  input?: number;
+  output?: number;
+  reasoning?: boolean;
+  tool_call?: boolean;
+  temperature?: boolean;
+  modalities?: {
+    input?: string[];
+    output?: string[];
+  };
+}
+
+/** One circuit entry in the bundled manifest. */
+export interface ManifestCircuit {
   circuit_uid: string;
+  /** Relative routing weight for `weighted`/`random` strategies. Default 1. */
+  weight?: number;
+  /** Set false to keep the circuit in the catalog but exclude it from routing. */
+  enabled?: boolean;
+}
+
+/** A family of circuits that serve the same underlying model. */
+export interface ManifestFamily {
+  id: string;
   name: string;
-  /** ISO 8601 timestamp when the circuit was added. */
-  added_at: string;
+  vendor?: string;
+  description?: string;
+  /** Use this family when no project default circuit is set. */
+  default?: boolean;
+  strategy?: RoutingStrategy;
+  meta?: ModelMeta;
+  circuit_versions: ManifestCircuit[];
 }
 
-/**
- * One entry in `.quack/state.json`'s `circuits` map, keyed by `circuit_uid`.
- *
- * Gitignored, per-user — a snapshot from `quack add` / `quack refresh`
- * / `quack opencode` auto-sync. Holds everything `quack opencode`
- * needs to build the opencode config without re-fetching.
- */
-export interface CircuitStateEntry {
+/** The bundled manifest (`src/manifest.json`). */
+export interface Manifest {
+  version: number;
+  families: ManifestFamily[];
+}
+
+// ---------------------------------------------------------------------------
+// Resolved catalog
+// ---------------------------------------------------------------------------
+
+export interface CircuitPricingInfo {
+  /** Credits per input token. */
+  input_per_token: number;
+  /** Credits per output token. */
+  output_per_token: number;
+  /** Credits per cached input token, when available. */
+  cache_read_per_token: number | null;
+}
+
+export interface CircuitStatsInfo {
+  runs: number;
+  errors: number;
+  avg_response_time_ms: number | null;
+  avg_tokens_per_sec: number | null;
+  error_rate: number | null;
+  availability_3d: number | null;
+  availability_status: string | null;
+  avg_spend_per_run: number | null;
+}
+
+export interface CatalogCircuit {
   circuit_uid: string;
-  /** The RUNNING version resolved at add/refresh time. */
   version_uid: string;
-  circuit_name: string;
-  /** Owner's username (e.g. `alice`), for display as `<username>/<circuit_name>`. */
+  /** State of the primary version (e.g. `RUNNING`, `STAGING`). */
+  version_state: string;
+  adaptor_uid: string | null;
+  /** Whether the circuit/provider retains no request data. */
+  zero_data_retention: boolean;
+  /** Circuit name on ModelWorks (the `repo_name`). */
+  name: string;
+  /** Owner username on ModelWorks (the `repo_handle`). */
   owner_username: string;
-  /**
-   * Adapter types the circuit supports, e.g.
-   * `["OPEN_AI_SSE", "MODELWORKS_HTTP", "MCP"]`.
-   *
-   * Discovered from the circuit version's `json_blob` `adapters`
-   * array when visible (public/owner), or from listing existing
-   * adaptors when `json_blob` is hidden (protected, non-owner).
-   */
-  adapters: string[];
-  /**
-   * UID (`ca-xxx`) of the temporal OpenAI SSE adaptor quack created
-   * for this circuit, or `null` if the circuit isn't SSE-compatible.
-   */
-  sse_adaptor_uid: string | null;
-  /**
-   * Map of adapter type → adaptor UID (`ca-xxx`) for each temporal
-   * adaptor quack created. Currently only `OPEN_AI_SSE` is created
-   * by quack, but existing adaptors discovered via the list endpoint
-   * are also stored here.
-   */
-  adaptor_uids: Record<string, string>;
-  /** ISO 8601 timestamp of the last resolution. */
-  resolved_at: string;
+  description: string;
+  family_id: string;
+  /** `<family-id>/<owner_username>/<name>`. */
+  model_id: string;
+  weight: number;
+  enabled: boolean;
+  pricing: CircuitPricingInfo | null;
+  stats: CircuitStatsInfo | null;
+  available: boolean;
+  error?: string;
 }
 
-/**
- * `.quack/config.json` — the project-level, committable config.
- */
+export interface CatalogFamily {
+  id: string;
+  name: string;
+  vendor?: string;
+  description?: string;
+  default?: boolean;
+  strategy?: RoutingStrategy;
+  meta?: ModelMeta;
+  circuits: CatalogCircuit[];
+}
+
+export interface Catalog {
+  version: number;
+  /** Fingerprint of the manifest this catalog was resolved from. */
+  manifest_hash: string;
+  api_base: string;
+  generated_at: string;
+  expires_at: string;
+  families: CatalogFamily[];
+}
+
+// ---------------------------------------------------------------------------
+// Project files
+// ---------------------------------------------------------------------------
+
+/** `~/.config/quack/config.json` — global config, shared across directories. */
 export interface QuackConfig {
   version: number;
-  /**
-   * Agent to launch when the user runs bare `quack` (no args).
-   * Optional — if absent, the fallback chain (last_agent →
-   * interactive pick → error) resolves the agent.
-   */
+  /** Agent to launch for bare `quack`. Defaults to `opencode`. */
   default_agent?: string;
-  /**
-   * Circuit UID (`c-xxx`) to use as the default model in OpenCode.
-   * Team-shared — committed to `config.json`. Set via `quack circuit use`
-   * or auto-set to the first SSE-compatible circuit on `quack circuit add`.
-   * At launch, resolved to an OpenCode model ID and injected as `model`.
-   */
+  /** Circuit UID to use as the default model. Tracks its primary version. */
   default_circuit?: string;
-  circuits: CircuitConfigEntry[];
+  /**
+   * Routing strategy for family Auto Route models.
+   * Defaults to `fastest`.
+   */
+  routing_strategy?: RoutingStrategy;
+  /**
+   * Optimize request bodies before they are sent to the selected circuit.
+   * Defaults to `none` (disabled).
+   */
+  input_optimizer?: InputOptimizerName;
 }
 
-/**
- * `.quack/state.json` — the per-user, gitignored cached state.
- */
+/** `~/.config/quack/state.json` — per-user state (e.g. last agent used). */
 export interface QuackState {
-  circuits: Record<string, CircuitStateEntry>;
-  /**
-   * The last agent successfully launched by bare `quack`.
-   * Per-user convenience — used as a fallback when
-   * `default_agent` is not set in config.json.
-   */
+  /** Last agent successfully launched by bare `quack`. */
   last_agent?: string;
 }
 
-/**
- * Parsed circuit URL or bare UID.
- *
- * For slug-based URLs (`/{username}/{circuitName}`), `slug` is set and
- * `circuit_uid` is empty — the caller must resolve the slug to a circuit
- * UID via the API (`GET /api/slug/{slug}`).
- */
-export interface ParsedCircuitRef {
-  circuit_uid: string;
-  version_uid: string | null;
-  /** `"username/circuitName"` for slug-based URLs, null for UID-based refs. */
-  slug: string | null;
-}
+// ---------------------------------------------------------------------------
+// Run history
+// ---------------------------------------------------------------------------
 
-/**
- * A circuit version record as returned by the ModelWorks API
- * (`GET /circuits/<uid>/versions` or `GET /circuit-versions/<uid>`).
- *
- * Only the fields quack reads are typed here. `json_blob` is optional
- * because it's hidden for protected circuits when the caller is not
- * the owner (see `circuit_version.rs` visibility rules).
- */
-export interface CircuitVersionPublic {
-  uid: string;
-  circuit_uid: string;
-  state: string;
-  json_blob: string | null;
-  updated_at: string;
-}
-
-/**
- * A circuit record as returned by `GET /circuits/<uid>`.
- */
-export interface CircuitPublic {
-  uid: string;
-  name: string;
-  user_uid: string;
-  is_private: boolean;
-  is_protected: boolean;
-}
-
-/**
- * A circuit adaptor record as returned by
- * `GET /circuit-adaptors/by-circuit-version/<version_uid>`.
- */
-export interface CircuitAdaptorPublic {
-  uid: string;
-  circuit_version_uid: string;
-  adapter_type: string;
-  user_uid: string | null;
-  user_token_uid: string | null;
-}
-
-/**
- * A circuit run record stored locally at `.quack/runs/cr-xxx.json`.
- *
- * Committed to the repo (team-shared). Contains only public metadata —
- * no request body, no response body, nothing sensitive.
- */
+/** A circuit run record stored at `~/.config/quack/runs/cr-xxx.json`. */
 export interface RunRecord {
   run_uid: string;
   circuit_uid: string;
@@ -194,44 +202,83 @@ export interface RunRecord {
   output_tokens: number | null;
 }
 
-/**
- * Handle to a running local proxy.
- */
+/** Minimal circuit metadata needed to write a run record. */
+export interface RunCircuitInfo {
+  circuit_name: string;
+  owner_username: string;
+}
+
+// ---------------------------------------------------------------------------
+// Proxy / routing
+// ---------------------------------------------------------------------------
+
+export interface ProxyRouteTarget {
+  circuit_uid: string;
+  version_uid: string;
+  adaptor_uid: string;
+  model_id: string;
+}
+
+export interface ProxyRoutePlan {
+  /** The model key requested by OpenCode. */
+  model: string;
+  /** Ordered candidates. The proxy tries these in order before streaming. */
+  targets: ProxyRouteTarget[];
+}
+
+/** Resolves an OpenCode model key into upstream circuit adaptor targets. */
+export interface ProxyRouter {
+  resolve(model: string): Promise<ProxyRoutePlan | null>;
+  /** Report an upstream outcome so the router can bench failing circuits. */
+  report?(circuitUid: string, ok: boolean): void;
+}
+
 export interface ProxyHandle {
   port: number;
   close: () => void;
 }
 
-/**
- * Options for {@link startProxy}.
- */
+/** Result of running an optimizer over one request body. */
+export interface OptimizedRequest {
+  /** Body to forward upstream (the original when nothing changed). */
+  body: Buffer;
+  inputTokensBefore: number;
+  inputTokensAfter: number;
+  frozenInputTokens: number;
+  /** Names of llmtrim stages that actually changed the request. */
+  appliedStages: string[];
+  /** Whether the body differs from the input. */
+  changed: boolean;
+}
+
+/** A pluggable request-body optimizer. */
+export interface RequestOptimizer {
+  name: string;
+  optimize(body: Buffer): Promise<OptimizedRequest>;
+}
+
 export interface ProxyOptions {
   /** Upstream API base URL, e.g. `https://modelworks.ai`. */
   apiBase: string;
-  /** Returns the current access token (refreshed if needed before calling). */
+  /** Returns the current access token. */
   getAccessToken: () => string;
   /** Refreshes the access token. Returns `true` on success. */
   refreshToken: () => Promise<boolean>;
-  /** Optional request logger for `--verbose`. */
+  /** Optional model router for `/router/query` requests. */
+  router?: ProxyRouter;
+  /** Optional request-body optimizer for circuit/adaptor queries. */
+  optimizer?: RequestOptimizer | null;
   onLog?: (method: string, path: string, status: number) => void;
-  /** Optional debug logger — full request/response details to a string sink. */
   onDebug?: (entry: string) => void;
-  /**
-   * Called after a response stream completes, if the response included
-   * an `X-Circuit-Run-Uid` header. Fire-and-forget — the proxy does not
-   * await this. Used to fetch and save the run record locally.
-   */
   onRunComplete?: (runUid: string) => void;
 }
 
-/**
- * The OpenCode config that quack injects via `OPENCODE_CONFIG_CONTENT`.
- *
- * Only the two top-level keys quack touches are typed here.
- */
+// ---------------------------------------------------------------------------
+// OpenCode config
+// ---------------------------------------------------------------------------
+
 export interface OpenCodeConfig {
   $schema?: string;
-  /** Default model ID, e.g. `circuit-wandb-glm-52/wandb-glm-52`. */
   model?: string;
   mcp?: {
     servers: Record<string, OpenCodeMcpServer>;
@@ -247,6 +294,28 @@ export interface OpenCodeMcpServer {
   headers?: Record<string, string>;
 }
 
+export interface OpenCodeModel {
+  name: string;
+  family?: string;
+  capabilities?: {
+    tools?: boolean;
+    temperature?: boolean;
+    reasoning?: { supported: boolean };
+    input?: string[];
+    output?: string[];
+  };
+  cost?: {
+    input: number;
+    output: number;
+    cache?: { read?: number; write?: number };
+  };
+  limit?: {
+    context?: number;
+    input?: number;
+    output?: number;
+  };
+}
+
 export interface OpenCodeProvider {
   name: string;
   package: string;
@@ -255,5 +324,5 @@ export interface OpenCodeProvider {
     baseURL: string;
     apiKey?: string;
   };
-  models: Record<string, { name: string }>;
+  models: Record<string, OpenCodeModel>;
 }

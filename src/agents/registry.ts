@@ -10,40 +10,22 @@
  * @module
  */
 
-import { spawnSync } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-
+import { hasBinary, hasBinaryAt } from "./detect.js";
 import type { Agent } from "./types.js";
 import { opencodeAgent } from "./opencode.js";
+import { opencodeDesktopAgent } from "./opencode-desktop.js";
+
+export { hasBinary, hasBinaryAt } from "./detect.js";
 
 /** All agents built into this version of quack. */
 export const BUILTIN_AGENTS: Agent[] = [
   opencodeAgent,
+  opencodeDesktopAgent,
 ];
-
-/** Detect whether a binary is on PATH. */
-export function hasBinary(bin: string): boolean {
-  try {
-    const cmd = process.platform === "win32" ? "where" : "which";
-    const result = spawnSync(cmd, [bin], { stdio: "ignore" });
-    return result.status === 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Check if a file exists and is executable at a specific path. */
-export function hasBinaryAt(binPath: string): boolean {
-  try {
-    accessSync(binPath, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Is this agent's binary installed (on PATH or at a known location)? */
 export function isAgentAvailable(agent: Agent): boolean {
+  if (agent.isAvailable) return agent.isAvailable();
   // opencode: check both V2 (opencode2) and V1 (opencode)
   if (agent.name === "opencode") {
     if (hasBinary("opencode2")) return true;
@@ -107,13 +89,13 @@ export function resolveAgent(
     if (!agent) {
       return {
         ok: false,
-        message: `Default agent "${defaultAgent}" is not a known agent. Supported: ${BUILTIN_AGENTS.map((a) => a.name).join(", ")}. Fix .quack/config.json.`,
+        message: `Default agent "${defaultAgent}" is not a known agent. Supported: ${BUILTIN_AGENTS.map((a) => a.name).join(", ")}. Fix "default_agent" in ~/.config/quack/config.json.`,
       };
     }
     if (!isAgentAvailable(agent)) {
       return {
         ok: false,
-        message: `Default agent "${defaultAgent}" is not installed. Install it, or change "default_agent" in .quack/config.json to an installed agent.\n\nSupported agents: ${BUILTIN_AGENTS.map((a) => `  ${a.name} (${a.binary})`).join("\n")}`,
+        message: `Default agent "${defaultAgent}" is not installed. Install it, or change "default_agent" in ~/.config/quack/config.json to an installed agent.\n\nSupported agents: ${BUILTIN_AGENTS.map((a) => `  ${a.name} (${a.binary})`).join("\n")}`,
       };
     }
     return { ok: true, agent };
@@ -144,7 +126,7 @@ export function resolveAgent(
     }
     return {
       ok: false,
-      message: `No default agent set and multiple are installed. Set "default_agent" in .quack/config.json to one of: ${available.map((a) => a.name).join(", ")}.`,
+      message: `No default agent set and multiple are installed. Set "default_agent" in ~/.config/quack/config.json to one of: ${available.map((a) => a.name).join(", ")}.`,
     };
   }
 

@@ -288,16 +288,16 @@ function printSummary(
   console.log("");
   console.log(`  ${C.bold}Next steps:${C.reset}`);
   console.log(
-    `    quack login                              ${C.dim}# Authenticate via OAuth${C.reset}`,
+    `    quack auth login                         ${C.dim}# Authenticate via OAuth${C.reset}`,
   );
   console.log(
-    `    cd <project> && quack init               ${C.dim}# Initialize a project${C.reset}`,
+    `    quack models list                        ${C.dim}# Browse models + pricing${C.reset}`,
   );
   console.log(
-    `    quack add <circuit-url>                  ${C.dim}# Add a circuit${C.reset}`,
+    `    quack models describe <circuit_uid>     ${C.dim}# Inspect a model${C.reset}`,
   );
   console.log(
-    `    quack opencode                           ${C.dim}# Launch OpenCode${C.reset}`,
+    `    quack                                    ${C.dim}# Launch OpenCode${C.reset}`,
   );
   console.log("");
   if (!args.noModifyPath) {

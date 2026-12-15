@@ -92,16 +92,25 @@ export function mockFetch(
   };
 }
 
-/** Write a `.quack/` project with the given config + state. */
-export function writeProject(
-  config: unknown,
+/** Write a quack config home with the given config + state. */
+export function withQuackConfigHome(
+  config?: unknown,
   state?: unknown,
 ): { dir: string; cleanup: () => void } {
-  const { dir, cleanup } = withTempDir();
-  fs.mkdirSync(".quack", { recursive: true });
-  fs.writeFileSync(".quack/config.json", JSON.stringify(config, null, 2));
-  if (state !== undefined) {
-    fs.writeFileSync(".quack/state.json", JSON.stringify(state, null, 2));
+  const { dir, cleanup } = withTempConfigHome();
+  const quack = path.join(dir, "quack");
+  fs.mkdirSync(quack, { recursive: true });
+  if (config !== undefined) {
+    fs.writeFileSync(
+      path.join(quack, "config.json"),
+      JSON.stringify(config, null, 2),
+    );
   }
-  return { dir, cleanup };
+  if (state !== undefined) {
+    fs.writeFileSync(
+      path.join(quack, "state.json"),
+      JSON.stringify(state, null, 2),
+    );
+  }
+  return { dir: quack, cleanup };
 }

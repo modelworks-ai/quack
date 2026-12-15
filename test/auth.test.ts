@@ -5,9 +5,12 @@
  */
 
 import assert from "node:assert/strict";
+import http from "node:http";
 import { test } from "node:test";
 
 import {
+  LoginCancelledError,
+  LoginTimeoutError,
   generateVerifier,
   computeChallenge,
   generateState,
@@ -15,6 +18,7 @@ import {
   credentialsPath,
   clientPath,
   getApiBase,
+  waitForCallback,
 } from "../src/auth.js";
 import type { Credentials } from "../src/types.js";
 import { withTempConfigHome } from "./helpers.js";
@@ -162,4 +166,105 @@ test("getApiBase: defaults to modelworks.ai", () => {
     if (prev === undefined) delete process.env.QUACK_API_BASE;
     else process.env.QUACK_API_BASE = prev;
   }
+});
+
+// ---------------------------------------------------------------------------
+// OAuth callback server
+// ---------------------------------------------------------------------------
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Wait until port 8421 can be bound, proving the callback server closed. */
+async function assertCallbackPortFree(): Promise<void> {
+  for (let i = 0; i < 30; i++) {
+    const free = await new Promise<boolean>((resolve) => {
+      const server = http.createServer();
+      server.once("error", () => resolve(false));
+      server.listen(8421, "127.0.0.1", () => {
+        server.close(() => resolve(true));
+      });
+    });
+    if (free) return;
+    await sleep(10);
+  }
+  assert.fail("callback port 8421 is still in use");
+}
+
+/** Fetch the callback endpoint, retrying until the server is listening. */
+async function fetchCallback(query: string): Promise<Response> {
+  let lastError: unknown;
+  for (let i = 0; i < 30; i++) {
+    try {
+      return await fetch(`http://127.0.0.1:8421/callback${query}`, {
+        headers: { connection: "close" },
+      });
+    } catch (err) {
+      lastError = err;
+      await sleep(10);
+    }
+  }
+  throw lastError;
+}
+
+test("waitForCallback: resolves with the authorization code", async () => {
+  const pending = waitForCallback("expected-state", { timeoutMs: 5000 });
+  const res = await fetchCallback("?code=abc123&state=expected-state");
+  await res.text();
+  assert.equal(res.status, 200);
+  assert.deepEqual(await pending, { code: "abc123" });
+  await assertCallbackPortFree();
+});
+
+test("waitForCallback: rejects on OAuth error", async () => {
+  const pending = waitForCallback("expected-state", { timeoutMs: 5000 });
+  const rejection = assert.rejects(pending, /OAuth error: access_denied/);
+  const res = await fetchCallback("?error=access_denied");
+  await res.text();
+  assert.equal(res.status, 400);
+  await rejection;
+  await assertCallbackPortFree();
+});
+
+test("waitForCallback: rejects on state mismatch", async () => {
+  const pending = waitForCallback("expected-state", { timeoutMs: 5000 });
+  const rejection = assert.rejects(pending, /missing code or state mismatch/);
+  const res = await fetchCallback("?code=abc&state=wrong");
+  await res.text();
+  assert.equal(res.status, 400);
+  await rejection;
+  await assertCallbackPortFree();
+});
+
+test("waitForCallback: times out and releases the port", async () => {
+  await assert.rejects(
+    waitForCallback("expected-state", { timeoutMs: 25 }),
+    LoginTimeoutError,
+  );
+  await assertCallbackPortFree();
+});
+
+test("waitForCallback: abort rejects and releases the port", async () => {
+  const controller = new AbortController();
+  const pending = waitForCallback("expected-state", {
+    timeoutMs: 5000,
+    signal: controller.signal,
+  });
+  const rejection = assert.rejects(pending, LoginCancelledError);
+  controller.abort();
+  await rejection;
+  await assertCallbackPortFree();
+});
+
+test("waitForCallback: already-aborted signal rejects immediately", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    waitForCallback("expected-state", {
+      timeoutMs: 5000,
+      signal: controller.signal,
+    }),
+    LoginCancelledError,
+  );
 });

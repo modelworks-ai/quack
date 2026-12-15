@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "families": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash",
+      "vendor": "DeepSeek",
+      "description": "Fast 1M-context reasoning model for high-volume agent traffic. Text and image input, function calling, structured output.",
+      "default": true,
+      "strategy": "balanced",
+      "meta": {
+        "context": 1000000,
+        "output": 384000,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-v9aqpu1yzmqyc99yuuhfb7d4", "weight": 1 },
+        { "circuit_uid": "c-se59udnx65ngiqbug4ysgu4n", "weight": 1 }
+      ]
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "vendor": "DeepSeek",
+      "description": "Reasoning model with exceptional reasoning performance, 1M context and 384K max output.",
+      "strategy": "balanced",
+      "meta": {
+        "context": 1000000,
+        "output": 393216,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-zu101pn4q322e6a9yn0rwlkm", "weight": 1 }
+      ]
+    },
+    {
+      "id": "glm-5.3",
+      "name": "GLM-5.3",
+      "vendor": "Z.ai",
+      "description": "Flagship reasoning model for complex software engineering and long-horizon agent tasks. Text-only, 1M context.",
+      "strategy": "balanced",
+      "meta": {
+        "context": 1000000,
+        "output": 131072,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-ucfaekbmor0fge07sit55xrg", "weight": 1 }
+      ]
+    },
+    {
+      "id": "glm-5.3-flash",
+      "name": "GLM-5.3 Flash",
+      "vendor": "Z.ai",
+      "description": "Native multimodal model for efficient coding and long-horizon agent tasks. Text, image, and video input with 1M context.",
+      "strategy": "balanced",
+      "meta": {
+        "context": 1000000,
+        "output": 131072,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text", "image", "video"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-dpf9ytsnlik8t2q9w9sc97i7", "weight": 1 }
+      ]
+    },
+    {
+      "id": "kimi-k3",
+      "name": "Kimi K3",
+      "vendor": "Moonshot AI",
+      "description": "Moonshot AI's most capable model with native visual understanding, function calling, and structured output. 1M context.",
+      "strategy": "balanced",
+      "meta": {
+        "context": 1000000,
+        "output": 1048576,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-gy8pnu8ffw9fq465o0kxqyu4", "weight": 1 }
+      ]
+    },
+    {
+      "id": "ling-3.0-flash-fin",
+      "name": "Ling 3.0 Flash Fin",
+      "vendor": "InclusionAI",
+      "description": "Finance-enhanced MoE model optimized for investment workflows, multi-step reasoning, and long-horizon planning. 256K context.",
+      "strategy": "balanced",
+      "meta": {
+        "context": 262144,
+        "output": 32768,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-pmpeuzz7sht3ubs7ynyiy12v", "weight": 1 }
+      ]
+    },
+    {
+      "id": "ling-3.0-flash-sante",
+      "name": "Ling 3.0 Flash Sante",
+      "vendor": "InclusionAI",
+      "description": "Health and medicine-enhanced MoE model for medical knowledge reasoning, clinical safety, and evidence-based retrieval. 256K context.",
+      "strategy": "balanced",
+      "meta": {
+        "context": 262144,
+        "output": 32768,
+        "reasoning": true,
+        "tool_call": true,
+        "temperature": true,
+        "modalities": { "input": ["text"], "output": ["text"] }
+      },
+      "circuit_versions": [
+        { "circuit_uid": "c-kqokynuqw0nu26kr0bcshsy8", "weight": 1 }
+      ]
+    }
+  ]
+}

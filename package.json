@@ -1,7 +1,7 @@
 {
   "name": "@modelworks/quack",
-  "version": "0.2.10",
-  "description": "Launch AI coding agents (OpenCode, and more) with ModelWorks circuits as model providers. OAuth login, local proxy with auth injection, run history, and git-like project config.",
+  "version": "0.3.28",
+  "description": "Launch AI coding agents (OpenCode, and more) with a bundled catalog of ModelWorks circuits. OAuth login, family routing, local auth-injecting proxy, and run history.",
   "type": "module",
   "bin": {
     "quack": "dist/bin.js"
@@ -11,14 +11,15 @@
   },
   "scripts": {
     "prebuild": "node scripts/build-info.mjs",
-    "build": "tsc",
-    "prepublishOnly": "node scripts/build-info.mjs && tsc",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc && esbuild dist/bin.js --bundle --platform=node --target=node18 --format=esm --outfile=dist/bin.js --allow-overwrite --log-level=warning && node scripts/copy-optimizer-assets.mjs dist",
+    "prepublishOnly": "npm run build",
     "dev": "tsc --watch",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "test": "node -e \"require('fs').rmSync('dist-test',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node scripts/copy-optimizer-assets.mjs dist-test && node --test dist-test/test/*.test.js",
     "test:run": "node --test dist-test/test/*.test.js"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "esbuild": "^0.28.2",
     "typescript": "^5.5.0"
   },
   "files": [
@@ -47,6 +48,8 @@
     "url": "https://github.com/modelworks-ai/quack/issues"
   },
   "dependencies": {
-    "commander": "^15.0.0"
+    "@llmtrim/js": "^0.13.4",
+    "commander": "^15.0.0",
+    "ora": "^8.2.0"
   }
 }
