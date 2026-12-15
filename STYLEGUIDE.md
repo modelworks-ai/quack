@@ -227,6 +227,12 @@ Previously open, now closed:
 6. ~~**`confirm()` has no `--yes`.**~~ Closed: program-level `--yes` answers
    confirmations affirmatively (it deliberately does not gate on a TTY, so
    it also works under the test harness's piped stdin).
+7. ~~**Bare `xrouter` launches interactive.**~~ Closed: interactive
+   terminals still launch the default agent (the clig.dev
+   interactive-by-default exception, like `npm init`), but non-interactive
+   shells (no TTY on stdin) now print the top-level help to stdout and exit
+   0 — gh's bare-launch convention — instead of hanging silently.
+   Documented in the README under Agents.
 
 Still open, in priority order (evidence from probing the installed build
 0.3.28 on 2026-12-14 unless noted):
@@ -234,6 +240,3 @@ Still open, in priority order (evidence from probing the installed build
 1. **`--version` leaks build-tree state**: `0.3.28+20261215041022
    (5646a78-dirty)` — fine for dev builds, but the `-dirty` suffix shouldn't
    ship in tagged releases.
-2. **Bare `xrouter` launches interactive.** Allowed (clig.dev's
-   interactive-by-default exception, like `npm init`), but worth keeping
-   documented in the README so it reads as a feature, not a bug.

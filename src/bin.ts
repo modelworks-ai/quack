@@ -1162,6 +1162,16 @@ async function main(): Promise<void> {
   // did-you-mean suggestion.
   const scan = scanGlobalArgv(argv);
   setGlobalFlags(scan);
+
+  // Bare or flags-only launch in a non-interactive shell can't run the
+  // primary action (launching the agent is interactive by design), and
+  // would otherwise hang silently on the agent's TUI. Print the top-level
+  // help instead — gh's bare-launch convention (stdout, exit 0).
+  if (scan.firstPositional === null && process.stdin.isTTY !== true) {
+    program.outputHelp();
+    process.exit(0);
+  }
+
   if (
     scan.firstPositional !== null &&
     !TOP_LEVEL_COMMANDS.includes(scan.firstPositional)

@@ -279,7 +279,7 @@ xrouter supports multiple agents via a plugin system. Currently built-in:
 
 `xrouter agent opencode-desktop` looks for `~/Applications/OpenCode.app` or `/Applications/OpenCode.app` on macOS, the standard per-user/system install locations on Windows, and `~/Applications/OpenCode.AppImage` or `opencode-desktop` on Linux. It configures the desktop background service with the generated config and restores the previous service environment when the app exits.
 
-Bare `xrouter` launches the default agent (set in `config.json` or picked interactively). Adding a new agent is a single file in `src/agents/`.
+Bare `xrouter` launches the default agent (set in `config.json` or picked interactively). In non-interactive shells (scripts, CI, piped stdin) it can't launch, so it prints the top-level help and exits 0 instead of hanging. Adding a new agent is a single file in `src/agents/`.
 
 ## Development
 
