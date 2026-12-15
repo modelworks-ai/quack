@@ -295,13 +295,18 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
 }
 
 /**
- * Column legend for the models list/search tables. Lives in `--help`, not in
+ * Column notes for the models list/search tables. Lives in `--help`, not in
  * the command output — gh's split: data on run, explanations in help.
+ * Rendered as a Notes: section; the [N] markers are list numbers only —
+ * inline markers are reserved for notes that pin to a specific option,
+ * and these describe table columns.
  */
-const MODELS_TABLE_LEGEND = [
-  "Family rows aggregate their circuits: price = cheapest available circuit,",
-  "runs = summed, latency/speed = fastest.",
-  "ZDR: yes = zero data retention, no = data retained, mixed = varies by circuit.",
+const MODELS_TABLE_NOTES = [
+  "Notes:",
+  "  [1] Family rows aggregate their circuits: price = cheapest available",
+  "      circuit, runs = summed, latency/speed = fastest.",
+  "  [2] ZDR: yes = zero data retention, no = data retained, mixed = varies",
+  "      by circuit.",
 ].join("\n");
 
 
@@ -1014,7 +1019,7 @@ function buildCli(): Command {
     .description("List models, pricing, latency, and speed")
     .option("-l, --long", "Show full model names")
     .option("--refresh", "Bypass the catalog cache")
-    .addHelpText("after", `\n${MODELS_TABLE_LEGEND}`)
+    .addHelpText("after", `\n${MODELS_TABLE_NOTES}`)
     .action(async (opts) => {
       requireAuth();
       await cmdModelsList(opts);
@@ -1025,7 +1030,7 @@ function buildCli(): Command {
     .description("Search the model catalog")
     .option("-l, --long", "Show full model names")
     .option("--refresh", "Bypass the catalog cache")
-    .addHelpText("after", `\n${MODELS_TABLE_LEGEND}`)
+    .addHelpText("after", `\n${MODELS_TABLE_NOTES}`)
     .action(async (query, opts) => {
       requireAuth();
       await cmdModelsSearch(query, opts);

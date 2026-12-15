@@ -71,6 +71,12 @@ audit.)
   the command's `--help` hint instead of a stack of flags.
 - Every command's help text is where the corresponding `README.md` section
   should link from — the README stays the full documentation.
+- Caveats and column explanations that live in `--help` render as a
+  `Notes:` section after the options (`.addHelpText("after", …)`), with
+  numbered entries and a hanging indent. An inline `[N]` marker appears on
+  the specific option only when the note pins to that option (e.g. "this
+  flag skips health checks"); notes that describe the output's columns
+  carry no inline markers. See `models list --help`.
 
 ## Output
 
