@@ -216,12 +216,12 @@ async function confirm(question: string): Promise<boolean> {
  * `--force` is given, so re-running `quack init` is always safe.
  */
 async function cmdInit(opts: { force?: boolean }): Promise<void> {
-  initProject(opts.force ?? false);
   const force = opts.force ?? false;
 
   // Non-interactive shells can't run the wizard — leave the config home
   // in place and point at the commands that finish the job.
   if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+    initProject(force);
     if (!loadCredentials()) {
       console.log("Next: `quack auth login` to connect your ModelWorks account.");
     } else {
@@ -233,6 +233,8 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
   }
 
   printBanner(VERSION);
+  initProject(force);
+  console.log();
 
   // Nothing left to do? Show the summary instead of re-running steps.
   // (Requires credentials too: an onboarded-but-logged-out user still
@@ -241,6 +243,10 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
   if (!force && state.onboarded_model && state.onboarded_agent && loadCredentials()) {
     const config = readConfig();
     const model = config.default_circuit ?? "Auto Route";
+    printStepDone("Log in to ModelWorks", "already connected");
+    printStepDone(`Pick a default model — ${model}`);
+    printStepDone(`Set the default agent — ${config.default_agent ?? "(none)"}`);
+    console.log();
     console.log(
       `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
         "\n" +
