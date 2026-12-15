@@ -3,7 +3,7 @@
  *
  * quack keeps everything in a single global config home — the same
  * XDG-aware directory as the credentials (`~/.config/quack/` by
- * default, `QUACK_CONFIG_DIR` to override). Nothing is written to the
+ * default, `XDG_CONFIG_HOME` to relocate). Nothing is written to the
  * current working directory.
  *
  * @module

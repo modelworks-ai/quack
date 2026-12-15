@@ -48,7 +48,7 @@ import {
   type ModelCandidate,
 } from "./ui/picker.js";
 import { withSpinner } from "./spinner.js";
-import { printLogo } from "./ui/logo.js";
+import { printBanner, printStepDone } from "./ui/banner.js";
 import {
   getAgent,
   isAgentAvailable,
@@ -232,11 +232,26 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
     return;
   }
 
-  printLogo();
+  printBanner(VERSION);
+
+  // Nothing left to do? Show the summary instead of re-running steps.
+  // (Requires credentials too: an onboarded-but-logged-out user still
+  // gets the login step below.)
+  const state = readState();
+  if (!force && state.onboarded_model && state.onboarded_agent && loadCredentials()) {
+    const config = readConfig();
+    const model = config.default_circuit ?? "Auto Route";
+    console.log(
+      `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
+        "\n" +
+        "Run `quack init --force` to change your defaults.",
+    );
+    return;
+  }
 
   // Step 1: log in to ModelWorks.
   if (loadCredentials()) {
-    log.info("Already logged in to ModelWorks.");
+    printStepDone("Log in to ModelWorks", "already connected");
   } else {
     const yes = await confirm("Log in to ModelWorks now?");
     if (!yes) {
@@ -252,20 +267,16 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
       );
       return;
     }
+    printStepDone("Log in to ModelWorks");
   }
 
   // Steps 2 + 3: default model, default agent.
-  const state = readState();
-  if (!force && state.onboarded_model && state.onboarded_agent) {
-    const config = readConfig();
-    const model = config.default_circuit ?? "Auto Route";
-    console.log(
-      `Everything is already set up — agent: ${config.default_agent ?? "(none)"}, model: ${model}.\n` +
-        "Run `quack init --force` to change your defaults.",
-    );
-    return;
-  }
   await runOnboarding({ force });
+
+  const after = readState();
+  if (after.onboarded_model && after.onboarded_agent) {
+    console.log("\nSetup complete.");
+  }
 }
 
 // ---------------------------------------------------------------------------

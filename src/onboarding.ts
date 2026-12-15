@@ -23,12 +23,9 @@ import { log } from "./log.js";
 import { loadCatalog } from "./catalog.js";
 import type { Catalog } from "./types.js";
 import { withSpinner } from "./spinner.js";
+import { printStepDone } from "./ui/banner.js";
 import { getValidAccessToken, loadCredentials, getApiBase } from "./auth.js";
 import { readConfig, readState, writeConfig, writeState } from "./project.js";
-
-const GREEN = "\x1b[32m";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
 
 /** Injectable model picker — tests pass a fake; prod uses fuzzySelect. */
 export interface OnboardingPickers {
@@ -122,11 +119,11 @@ function agentStep(
   return "opencode";
 }
 
-/** Describe a picked candidate for the success message. */
+/** Describe a picked candidate for the step line (no UID noise). */
 function describePick(candidate: ModelCandidate): string {
   return candidate.kind === "auto-route"
     ? `${candidate.familyName} (Auto Route)`
-    : `${candidate.label} (${candidate.circuitUid})`;
+    : candidate.label;
 }
 
 /**
@@ -154,11 +151,13 @@ export async function runOnboarding(
         config.default_circuit = picked.circuitUid;
       }
       state.onboarded_model = true;
-      log.success(
-        `Default model: ${GREEN}${describePick(picked)}${RESET}\n` +
-          `${" ".repeat(4)}${DIM}change any time with \`quack models set <query>\`${RESET}`,
-      );
+      printStepDone(`Pick a default model — ${describePick(picked)}`);
     }
+  } else {
+    printStepDone(
+      "Pick a default model",
+      `already set: ${config.default_circuit ?? "Auto Route"}`,
+    );
   }
 
   // --- agent step (final) ---
@@ -166,7 +165,12 @@ export async function runOnboarding(
     const agent = agentStep(opts.availableAgents);
     config.default_agent = agent;
     state.onboarded_agent = true;
-    log.success(`Default agent: ${GREEN}${agent}${RESET}`);
+    printStepDone(`Set the default agent — ${agent}`);
+  } else {
+    printStepDone(
+      "Set the default agent",
+      `already set: ${config.default_agent ?? "opencode"}`,
+    );
   }
 
   writeConfig(config);
