@@ -31,7 +31,7 @@ import {
   loadCatalog,
 } from "./catalog.js";
 import { listRunRecords, getRunRecord } from "./history.js";
-import { loadManifest, searchManifest } from "./manifest.js";
+import { searchFamilies } from "./manifest.js";
 import {
   ensureProject,
   initProject,
@@ -210,12 +210,15 @@ function formatVersionState(state: string): string {
   }
 }
 
-function familyRows(family: CatalogFamily): ModelRow[] {
+function familyRows(
+  family: CatalogFamily,
+  circuits: CatalogFamily["circuits"] = family.circuits,
+): ModelRow[] {
   const rows: ModelRow[] = [];
   const floor = familyPriceFloor(family);
   const zdrStatus = familyZdrStatus(family);
-  const hasStats = family.circuits.some((c) => c.stats !== null);
-  const totalRuns = family.circuits.reduce(
+  const hasStats = circuits.some((c) => c.stats !== null);
+  const totalRuns = circuits.reduce(
     (sum, c) =>
       sum + (c.available && c.enabled ? (c.stats?.runs ?? 0) : 0),
     0,
@@ -232,7 +235,7 @@ function familyRows(family: CatalogFamily): ModelRow[] {
     versionState: "",
   });
 
-  for (const [index, circuit] of family.circuits.entries()) {
+  for (const [index, circuit] of circuits.entries()) {
     const unavailable = !circuit.available || !circuit.enabled;
     const connector =
       index === family.circuits.length - 1 ? "└─" : "├─";
@@ -298,7 +301,7 @@ async function cmdModelsList(opts: {
     }),
   );
 
-  const rows = catalog.families.flatMap(familyRows);
+  const rows = catalog.families.flatMap((family) => familyRows(family));
   if (rows.length === 0) {
     console.log("No models in the bundled manifest.");
     return;
@@ -308,10 +311,18 @@ async function cmdModelsList(opts: {
 
 async function cmdModelsSearch(
   query: string,
-  opts: { long?: boolean },
+  opts: { long?: boolean; refresh?: boolean },
 ): Promise<void> {
-  const manifest = loadManifest();
-  const results = searchManifest(manifest, query);
+  const token = await requireToken();
+  const catalog = await withSpinner("Searching model catalog…", () =>
+    loadCatalog({
+      apiBase: effectiveApiBase(),
+      token,
+      refresh: opts.refresh,
+    }),
+  );
+
+  const results = searchFamilies(catalog.families, query);
   if (results.length === 0) {
     console.log(`No models match '${query}'.`);
     return;
@@ -319,31 +330,7 @@ async function cmdModelsSearch(
 
   const rows: ModelRow[] = [];
   for (const { family, circuits } of results) {
-    rows.push({
-      model: `* ${family.name} ${DIM}(${family.id})${RESET}`,
-      zdr: "—",
-      inputPrice: "—",
-      outputPrice: "—",
-      runs: "—",
-      latency: "—",
-      speed: "—",
-      circuitUid: "",
-      versionState: "",
-    });
-    for (const [index, circuit] of circuits.entries()) {
-      const connector = index === circuits.length - 1 ? "└─" : "├─";
-      rows.push({
-        model: `  ${connector} ${circuit.circuit_uid}`,
-        zdr: "—",
-        inputPrice: "—",
-        outputPrice: "—",
-        runs: "—",
-        latency: "—",
-        speed: "—",
-        circuitUid: circuit.circuit_uid,
-        versionState: "",
-      });
-    }
+    rows.push(...familyRows(family, circuits));
   }
   printModelRows(rows, opts.long ?? false);
 }
@@ -583,10 +570,26 @@ async function cmdAuthStatus(): Promise<void> {
   console.log(`API:   ${creds.api_base}`);
   const now = Math.floor(Date.now() / 1000);
   const remaining = creds.expires_at - now;
-  const expiry =
-    remaining > 0
-      ? `${Math.floor(remaining / 60)}m remaining`
-      : "expired (will refresh on next use)";
+  let expiry: string;
+  if (remaining <= 0) {
+    expiry = "expired (will refresh on next use)";
+  } else {
+    const days = Math.floor(remaining / 86400);
+    const hours = Math.floor((remaining % 86400) / 3600);
+    const minutes = Math.floor((remaining % 3600) / 60);
+    const span =
+      days > 0
+        ? `${days} day${days === 1 ? "" : "s"}`
+        : hours > 0
+          ? `${hours} hour${hours === 1 ? "" : "s"}`
+          : `${minutes} minute${minutes === 1 ? "" : "s"}`;
+    const date = new Date(creds.expires_at * 1000).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    expiry = `valid for ${span} (expires ${date})`;
+  }
   console.log(`Token: ${expiry}`);
 }
 
@@ -599,17 +602,27 @@ async function cmdAgentList(): Promise<void> {
   const config = readConfig();
   const defaultAgent = config.default_agent;
 
-  console.log("Available agents:\n");
-  for (const agent of agents) {
-    const installed = isAgentAvailable(agent)
+  const rows = agents.map((agent) => ({
+    name:
+      defaultAgent === agent.name
+        ? `${agent.name} ${DIM}(default)${RESET}`
+        : agent.name,
+    status: isAgentAvailable(agent)
       ? `${GREEN}✓ installed${RESET}`
-      : `${RED}✗ not installed${RESET}`;
-    const isDefault = defaultAgent === agent.name ? "  default" : "";
-    const installedPlain = stripAnsi(installed);
-    console.log(
-      `  ${agent.name.padEnd(12)} ${installedPlain.padEnd(18)}${isDefault}  ${agent.description}`,
-    );
-  }
+      : `${RED}✗ not installed${RESET}`,
+    description: agent.description,
+  }));
+
+  printTable([
+    { header: "Agent", values: rows.map((r) => r.name) },
+    { header: "Status", values: rows.map((r) => r.status) },
+    {
+      header: "Description",
+      values: rows.map((r) => r.description),
+      truncatable: true,
+    },
+  ]);
+
   console.log(
     "\nThese agents are built into quack. New agents appear automatically\nwhen you update quack.",
   );
@@ -893,7 +906,6 @@ async function cmdHistory(
     {
       header: "RUN UID",
       values: rows.map((r) => `${DIM}${r.runUid}${RESET}`),
-      truncatable: true,
     },
     { header: "CIRCUIT", values: rows.map((r) => r.circuit) },
     { header: "CALLER", values: rows.map((r) => r.caller) },
@@ -952,9 +964,11 @@ function buildCli(): Command {
 
   models
     .command("search <query>")
-    .description("Search the bundled manifest")
+    .description("Search the model catalog")
     .option("-l, --long", "Show full model names")
+    .option("--refresh", "Bypass the catalog cache")
     .action(async (query, opts) => {
+      requireAuth();
       await cmdModelsSearch(query, opts);
     });
 

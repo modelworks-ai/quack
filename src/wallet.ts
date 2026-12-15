@@ -67,17 +67,19 @@ function printBalance(wallet: ApiWallet | null): void {
   const overrage = wallet ? toNum(wallet.overrage) : 0;
   const earnings = wallet ? toNum(wallet.earnings) : 0;
 
+  const label = (s: string): string => `  ${s.padEnd(9)}`;
+
   if (credits > 0) {
-    console.log(`  Credits   ${GREEN}${fmtCredits(credits)}${RESET}`);
+    console.log(`${label("Credits")}${GREEN}${fmtCredits(credits)}${RESET}`);
   } else {
-    console.log(`  Credits   ${RED}${fmtCredits(credits)}${RESET}`);
+    console.log(`${label("Credits")}${RED}${fmtCredits(credits)}${RESET}`);
     console.log(
-      `${YELLOW}!${RESET} Your wallet has no credits — routing will fail until you reload.`,
+      `  ${YELLOW}!${RESET} Your wallet has no credits — routing will fail until you reload.`,
     );
     console.log("  Run `quack wallet reload` to add credits.");
   }
-  console.log(`  Overage  ${fmtCredits(overrage)}`);
-  console.log(`  Earnings ${fmtCredits(earnings)}`);
+  console.log(`${label("Overage")}${fmtCredits(overrage)}`);
+  console.log(`${label("Earnings")}${fmtCredits(earnings)}`);
 }
 
 /** `quack wallet` / `quack wallet balance` — show the current balance. */
@@ -453,9 +455,9 @@ export function registerWalletCommand(program: Command): void {
   );
 
   // Bare `quack wallet` = balance (same convention as bare `quack agent`).
-  wallet
-    .description("Show wallet balance (default)")
-    .action(() => cmdBalance());
+  // No second `.description()` here — it would overwrite the namespace
+  // description in `quack wallet --help`.
+  wallet.action(() => cmdBalance());
 
   wallet
     .command("balance")
