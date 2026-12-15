@@ -315,7 +315,6 @@ test("wallet transactions describe: renders full details for a run deduction", a
     assert.match(out, /Circuit version\s+cv-gztzpvt2xnze1yzf/);
     assert.match(out, /cr-xqavz7hle9r66rmaid94drla \(COMPLETED\)/);
     assert.match(out, /Owner\s+openscale/);
-    assert.match(out, /quack agent history cr-xqavz7hle9r66rmaid94drla/);
     assert.equal(mock.calls.length, 1);
     assert.ok(
       mock.calls[0].url.endsWith("/api/wallets/transactions/uwt-jdzem58pej7pk9z150f6kapq"),
@@ -351,7 +350,6 @@ test("wallet transactions describe: renders a top-up without circuit rows", asyn
     assert.ok(!out.includes("Circuit"));
     assert.ok(!out.includes("Circuit version"));
     assert.ok(!out.includes("Run "));
-    assert.ok(!out.includes("quack agent history"));
   } finally {
     log.restore();
     mock.cleanup();

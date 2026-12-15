@@ -239,34 +239,30 @@ async function cmdDescribe(uid: string): Promise<void> {
   }
 
   console.log(`Transaction ${tx.uid ?? uid}`);
-  console.log(`  Date        ${fmtTimestamp(tx.created_at)}`);
-  console.log(`  Type        ${txTypeLabel(tx.transaction_type)}`);
-  console.log(`  Credits     ${formatTxCredits(tx)}`);
+  console.log();
+  console.log(`Date        ${fmtTimestamp(tx.created_at)}`);
+  console.log(`Type        ${txTypeLabel(tx.transaction_type)}`);
+  console.log(`Credits     ${formatTxCredits(tx)}`);
   if (tx.description) {
-    console.log(`  Description ${tx.description}`);
+    console.log(`Description ${tx.description}`);
   }
   if (tx.circuit_name || tx.circuit_uid) {
     const name = tx.circuit_name ?? "—";
     const suffix = tx.circuit_uid ? ` (${tx.circuit_uid})` : "";
-    console.log(`  Circuit     ${name}${suffix}`);
+    console.log(`Circuit     ${name}${suffix}`);
   }
   if (tx.circuit_version_uid) {
-    console.log(`  Circuit version ${tx.circuit_version_uid}`);
+    console.log(`Circuit version ${tx.circuit_version_uid}`);
   }
   if (tx.circuit_run_uid) {
     const state = tx.run_state ? ` (${tx.run_state})` : "";
-    console.log(`  Run         ${tx.circuit_run_uid}${state}`);
+    console.log(`Run         ${tx.circuit_run_uid}${state}`);
   }
   if (tx.owner_username) {
-    console.log(`  Owner       ${tx.owner_username}`);
+    console.log(`Owner       ${tx.owner_username}`);
   }
   if (tx.tags && tx.tags.length > 0) {
-    console.log(`  Tags        ${tx.tags.join(", ")}`);
-  }
-  if (tx.circuit_run_uid) {
-    console.log(
-      `${DIM}Trace this run: quack agent history ${tx.circuit_run_uid}${RESET}`,
-    );
+    console.log(`Tags        ${tx.tags.join(", ")}`);
   }
 }
 
