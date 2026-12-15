@@ -223,7 +223,7 @@ Previously open, now closed:
    subcommand) covers `models list`/`search`, `agent list`, `history`,
    `wallet balance`, `wallet transactions`.
 5. ~~**No `--quiet`.**~~ Closed: program-level `--quiet` suppresses hint
-   lines, footers, and the spinner; data still prints.
+   lines and the spinner; data still prints.
 6. ~~**`confirm()` has no `--yes`.**~~ Closed: program-level `--yes` answers
    confirmations affirmatively (it deliberately does not gate on a TTY, so
    it also works under the test harness's piped stdin).

@@ -238,7 +238,7 @@ A few flags are program-level: they go **before** the subcommand (`xrouter --jso
 | Flag | Effect |
 | --- | --- |
 | `--json` | Machine output. Commands that list things (`models list`, `models search`, `agent list`, `history`, `wallet balance`, `wallet transactions`) print raw JSON payloads instead of tables and hints. |
-| `--quiet` | Suppresses hint lines, footers, and the spinner. Data (tables, results) still prints. |
+| `--quiet` | Suppresses hint lines and the spinner. Data (tables, results) still prints. |
 | `--yes` | Answers confirmation prompts with "yes" — for scripts. |
 | `--api-base <url>` | Same as the `XROUTER_API_BASE` env var. |
 
