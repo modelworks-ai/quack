@@ -100,8 +100,10 @@ quack auth logout                        Revoke + delete credentials
 quack auth status                        Show current user
 
 quack wallet [balance]                   Wallet balance (credits, overage, earnings)
-quack wallet transactions [list]         Transaction history
+quack wallet transactions [list]         Transaction history (date, txn id, type, credits)
          [--page N] [--limit N] [--type CREDIT|DEBIT]
+quack wallet transactions describe <id>  Full detail for one transaction, including the
+                                         circuit and run behind a deduction
 quack wallet reload [product_id]         Buy a credit pack — saved card, or Stripe
                                          checkout in your browser
 

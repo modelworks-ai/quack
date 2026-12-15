@@ -18,7 +18,9 @@ import {
   getCreditPacks,
   getPaymentMethods,
   getWallet,
+  getWalletTransaction,
   getWalletTransactions,
+  HttpError,
 } from "./api.js";
 import type { ApiCreditPack, ApiWallet } from "./api.js";
 import { withSpinner } from "./spinner.js";
@@ -118,6 +120,7 @@ function formatTxCredits(tx: { transaction_type?: string; credits: number | stri
       return `${GREEN}+${text}${RESET}`;
     case "TRANSACTION_CREDIT_DEBIT":
     case "WALLET_WITHDRAW_REQUEST":
+    case "WALLET_WITHDRAW_PROCESSED":
       return `${RED}-${text}${RESET}`;
     default:
       return text;
@@ -151,20 +154,15 @@ async function cmdTransactions(opts: {
       values: transactions.map((t) => (t.created_at ?? "").slice(0, 10) || "—"),
     },
     {
+      // Never truncatable: the uid is the handle for `transactions describe`.
+      header: "Txn Id",
+      values: transactions.map((t) => t.uid ?? "—"),
+    },
+    {
       header: "Type",
-      values: transactions.map((t) => t.transaction_type ?? "—"),
-    },
-    {
-      header: "Description",
-      truncatable: true,
-      minWidth: 20,
-      values: transactions.map((t) => t.description ?? "—"),
-    },
-    {
-      header: "Circuit",
       truncatable: true,
       minWidth: 10,
-      values: transactions.map((t) => t.circuit_uid ?? "—"),
+      values: transactions.map((t) => t.transaction_type ?? "—"),
     },
     {
       header: "Credits",
@@ -179,6 +177,94 @@ async function cmdTransactions(opts: {
   console.log(
     `${DIM}${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}${RESET}`,
   );
+  console.log(
+    `${DIM}Run \`quack wallet transactions describe <txn-id>\` for full details.${RESET}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// transactions describe
+// ---------------------------------------------------------------------------
+
+/** Friendly labels for the transaction-type enum values. */
+function txTypeLabel(type: string | undefined): string {
+  switch (type) {
+    case "CREDIT":
+      return "Credit (top-up)";
+    case "TRANSACTION_CREDIT_RUN":
+      return "Circuit run earnings";
+    case "TRANSACTION_CREDIT_DEBIT":
+      return "Circuit run deduction";
+    case "WALLET_WITHDRAW_REQUEST":
+      return "Withdrawal request";
+    case "WALLET_WITHDRAW_PROCESSED":
+      return "Withdrawal processed";
+    default:
+      return type ?? "—";
+  }
+}
+
+/**
+ * Render a full UTC timestamp. API timestamps are UTC without a trailing
+ * `Z`, so append one before parsing; fall back to the raw string.
+ */
+function fmtTimestamp(iso: string | undefined): string {
+  if (!iso) return "—";
+  const hasZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/;
+  const normalized = hasZone.test(iso) ? iso : `${iso}Z`;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+/** `quack wallet transactions describe <uid>` — full detail view. */
+async function cmdDescribe(uid: string): Promise<void> {
+  const token = await requireToken();
+  const apiBase = getApiBase();
+
+  let tx;
+  try {
+    tx = await withSpinner("Fetching transaction…", () =>
+      getWalletTransaction(apiBase, token, uid),
+    );
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 404) {
+      console.error(
+        `No transaction found for "${uid}" — it may not exist, or belong to another account.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    throw err;
+  }
+
+  console.log(`Transaction ${tx.uid ?? uid}`);
+  console.log(`  Date        ${fmtTimestamp(tx.created_at)}`);
+  console.log(`  Type        ${txTypeLabel(tx.transaction_type)}`);
+  console.log(`  Credits     ${formatTxCredits(tx)}`);
+  if (tx.description) {
+    console.log(`  Description ${tx.description}`);
+  }
+  if (tx.circuit_name || tx.circuit_uid) {
+    const name = tx.circuit_name ?? "—";
+    const suffix = tx.circuit_uid ? ` (${tx.circuit_uid})` : "";
+    console.log(`  Circuit     ${name}${suffix}`);
+  }
+  if (tx.circuit_run_uid) {
+    const state = tx.run_state ? ` (${tx.run_state})` : "";
+    console.log(`  Run         ${tx.circuit_run_uid}${state}`);
+  }
+  if (tx.owner_username) {
+    console.log(`  Owner       ${tx.owner_username}`);
+  }
+  if (tx.tags && tx.tags.length > 0) {
+    console.log(`  Tags        ${tx.tags.join(", ")}`);
+  }
+  if (tx.circuit_run_uid) {
+    console.log(
+      `${DIM}Trace this run: quack agent history ${tx.circuit_run_uid}${RESET}`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -391,6 +477,12 @@ export function registerWalletCommand(program: Command): void {
       "--type <type>",
       "Filter: CREDIT, DEBIT, EARNINGS, or a raw enum value",
     );
+
+  const describeAction = (uid: string) => cmdDescribe(uid);
+  transactions
+    .command("describe <uid>")
+    .description("Show full details for one wallet transaction")
+    .action(describeAction);
 
   wallet
     .command("reload")

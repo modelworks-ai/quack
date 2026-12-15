@@ -199,14 +199,14 @@ test("wallet transactions: renders rows and the pagination footer", async () => 
     "GET /api/wallets/transactions": envelope(
       [
         {
-          uid: "tx1",
+          uid: "uwt-aaaaaaaaaaaaaaaaaaaaaaaa",
           description: "Credit pack purchase",
           transaction_type: "CREDIT",
           credits: "20",
           created_at: "2026-12-14T01:02:03Z",
         },
         {
-          uid: "tx2",
+          uid: "uwt-bbbbbbbbbbbbbbbbbbbbbbbb",
           description: "Circuit run",
           transaction_type: "TRANSACTION_CREDIT_DEBIT",
           credits: 0.05,
@@ -221,11 +221,18 @@ test("wallet transactions: renders rows and the pagination footer", async () => 
   try {
     await walletProgram().parseAsync(["wallet", "transactions"], { from: "user" });
     const out = plain(log.lines.join("\n"));
-    assert.match(out, /Credit pack purchase/);
-    assert.match(out, /Circuit run/);
-    assert.match(out, /\+20/);
-    assert.match(out, /-0\.05/);
+    // The lean table: Date | Txn Id | Type | Credits.
+    assert.match(out, /2026-12-14\s+uwt-aaaaaaaaaaaaaaaaaaaaaaaa\s+CREDIT\s+\+20/);
+    assert.match(
+      out,
+      /2026-12-13\s+uwt-bbbbbbbbbbbbbbbbbbbbbbbb\s+TRANSACTION_CREDIT_DEBIT\s+-0\.05/,
+    );
+    // Description moved out of the table into describe.
+    assert.ok(!out.includes("Credit pack purchase"));
+    assert.ok(!out.includes("Circuit run"));
+    assert.ok(!out.includes("c-test"));
     assert.match(out, /2 transactions — page 1 of 1/);
+    assert.match(out, /quack wallet transactions describe/);
     assert.equal(mock.calls.length, 1);
     assert.ok(!mock.calls[0].url.includes("transaction_type"));
   } finally {
@@ -269,6 +276,128 @@ test("wallet transactions: --type DEBIT maps to the API enum", async () => {
     mock.cleanup();
     config.cleanup();
   }
+});
+
+// ---------------------------------------------------------------------------
+// quack wallet transactions describe
+// ---------------------------------------------------------------------------
+
+test("wallet transactions describe: renders full details for a run deduction", async () => {
+  const config = setupLoggedIn();
+  const mock = mockFetch({
+    "GET /api/wallets/transactions/uwt-jdzem58pej7pk9z150f6kapq": envelope({
+      uid: "uwt-jdzem58pej7pk9z150f6kapq",
+      description: "Circuit run deduction",
+      transaction_type: "TRANSACTION_CREDIT_DEBIT",
+      credits: "0.000468",
+      circuit_name: "deepseek-v41-flash",
+      circuit_uid: "cv-test",
+      circuit_run_uid: "cr-xqavz7hle9r66rmaid94drla",
+      run_state: "COMPLETED",
+      owner_username: "openscale",
+      tags: [],
+      created_at: "2026-12-14T12:34:56.789Z",
+    }),
+  });
+  const log = captureLog();
+  try {
+    await walletProgram().parseAsync(
+      ["wallet", "transactions", "describe", "uwt-jdzem58pej7pk9z150f6kapq"],
+      { from: "user" },
+    );
+    const out = plain(log.lines.join("\n"));
+    assert.match(out, /Transaction uwt-jdzem58pej7pk9z150f6kapq/);
+    assert.match(out, /Circuit run deduction/);
+    assert.match(out, /-0\.000468/);
+    assert.match(out, /2026-12-14 12:34:56 UTC/);
+    assert.match(out, /deepseek-v41-flash \(cv-test\)/);
+    assert.match(out, /cr-xqavz7hle9r66rmaid94drla \(COMPLETED\)/);
+    assert.match(out, /Owner\s+openscale/);
+    assert.match(out, /quack agent history cr-xqavz7hle9r66rmaid94drla/);
+    assert.equal(mock.calls.length, 1);
+    assert.ok(
+      mock.calls[0].url.endsWith("/api/wallets/transactions/uwt-jdzem58pej7pk9z150f6kapq"),
+    );
+  } finally {
+    log.restore();
+    mock.cleanup();
+    config.cleanup();
+  }
+});
+
+test("wallet transactions describe: renders a top-up without circuit rows", async () => {
+  const config = setupLoggedIn();
+  const mock = mockFetch({
+    "GET /api/wallets/transactions/uwt-cccccccccccccccccccccccc": envelope({
+      uid: "uwt-cccccccccccccccccccccccc",
+      description: "Credit pack purchase",
+      transaction_type: "CREDIT",
+      credits: "20",
+      created_at: "2026-12-14T01:02:03Z",
+    }),
+  });
+  const log = captureLog();
+  try {
+    await walletProgram().parseAsync(
+      ["wallet", "transactions", "describe", "uwt-cccccccccccccccccccccccc"],
+      { from: "user" },
+    );
+    const out = plain(log.lines.join("\n"));
+    assert.match(out, /Credit \(top-up\)/);
+    assert.match(out, /\+20/);
+    assert.match(out, /Credit pack purchase/);
+    assert.ok(!out.includes("Circuit"));
+    assert.ok(!out.includes("Run "));
+    assert.ok(!out.includes("quack agent history"));
+  } finally {
+    log.restore();
+    mock.cleanup();
+    config.cleanup();
+  }
+});
+
+test("wallet transactions describe: missing or foreign uid → friendly 404", async () => {
+  const config = setupLoggedIn();
+  const mock = mockFetch({
+    "GET /api/wallets/transactions/uwt-missing": { status: 404, json: { status: "error" } },
+  });
+  const log = captureLog();
+  const origErr = console.error;
+  const lines: string[] = [];
+  console.error = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  try {
+    await walletProgram().parseAsync(
+      ["wallet", "transactions", "describe", "uwt-missing"],
+      { from: "user" },
+    );
+    const out = plain(lines.join("\n"));
+    assert.match(out, /No transaction found for "uwt-missing"/);
+    assert.equal(process.exitCode, 1);
+  } finally {
+    console.error = origErr;
+    log.restore();
+    mock.cleanup();
+    config.cleanup();
+    process.exitCode = 0;
+  }
+});
+
+test("wallet transactions describe: requires a uid argument", async () => {
+  // exitOverride turns commander's exit(1) into a thrown error, which
+  // node:test can observe. The argument error is raised on the nested
+  // `describe` subcommand, so the override must reach every level.
+  const program = walletProgram();
+  const arm = (cmd: Command): void => {
+    cmd.exitOverride();
+    for (const child of cmd.commands) arm(child);
+  };
+  arm(program);
+  await assert.rejects(
+    program.parseAsync(["wallet", "transactions", "describe"], { from: "user" }),
+    /missing required argument/,
+  );
 });
 
 // ---------------------------------------------------------------------------

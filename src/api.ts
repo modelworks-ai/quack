@@ -253,13 +253,21 @@ export interface ApiWallet {
 /** Enriched wallet-transaction row. */
 export interface ApiWalletTransaction {
   uid?: string;
-  description?: string;
+  description?: string | null;
   transaction_type?: string;
   credits: number | string;
   circuit_uid?: string | null;
+  circuit_name?: string | null;
+  circuit_version_uid?: string | null;
+  circuit_run_uid?: string | null;
   run_state?: string | null;
+  is_embed?: boolean;
   tags?: string[];
   created_at?: string;
+  updated_at?: string;
+  user_uid?: string;
+  username?: string | null;
+  owner_username?: string | null;
 }
 
 /** Saved payment method. */
@@ -335,6 +343,22 @@ export async function getWalletTransactions(
     transactions: envelope.payload ?? [],
     meta: (envelope.meta as ApiPaginationMeta | undefined) ?? {},
   };
+}
+
+/**
+ * Fetch one wallet transaction by uid. The endpoint is own-only: a missing
+ * uid and another user's transaction are both 404.
+ */
+export function getWalletTransaction(
+  apiBase: string,
+  token: string,
+  uid: string,
+): Promise<ApiWalletTransaction> {
+  return apiGet<ApiWalletTransaction>(
+    apiBase,
+    `/api/wallets/transactions/${encodeURIComponent(uid)}`,
+    token,
+  );
 }
 
 /** List the user's saved payment methods. */
