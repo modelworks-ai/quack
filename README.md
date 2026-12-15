@@ -107,6 +107,13 @@ xrouter wallet transactions describe <id>  Full detail for one transaction, incl
 xrouter wallet reload [product_id]         Buy a credit pack — saved card, or Stripe
                                          checkout in your browser
 
+xrouter config list                        Every config key, its effective value, and the
+                                          config file path
+xrouter config get <key>                   Print one key's value
+xrouter config set <key> <value>           Set a key (validated before writing)
+xrouter config unset <key>                 Remove a key, returning to its default
+xrouter config path                        Print the config directory
+
 xrouter --help | -h
 xrouter --version | -v
 xrouter --debug                            Verbose proxy logging to the config home's debug.log
@@ -244,16 +251,29 @@ A few flags are program-level: they go **before** the subcommand (`xrouter --jso
 
 Also: color is enabled only when stdout is a TTY and `NO_COLOR` is unset, and piped tables print at natural width (no truncation to 80 columns). Unknown commands get a did-you-mean suggestion.
 
+### Config file
+
+User settings live in the global `config.json` (path: `xrouter config path`, by default `~/.config/xrouter/config.json`). Edit them through the validated commands rather than by hand:
+
+```bash
+xrouter config list                        # every key + effective value
+xrouter config get routing_strategy        # one key
+xrouter config set default_agent opencode  # validated before writing
+xrouter config unset default_circuit       # back to Auto Route
+```
+
+| Key | Values | Default |
+| --- | --- | --- |
+| `default_agent` | an installed agent (`xrouter agent list`) | picked interactively |
+| `default_circuit` | a circuit UID (`xrouter models set`) | Auto Route |
+| `routing_strategy` | `balanced` `cheapest` `fastest` `reliable` `weighted` `random` `round-robin` | `fastest` |
+| `input_optimizer` | `none` `llmtrim` | `none` |
+
+`xrouter config set` validates before writing — an unknown agent, circuit, or enum value is rejected with the valid choices (and a did-you-mean for typos) instead of corrupting the config. A hand-edited `config.json` that no longer parses produces an actionable error naming the file, not a stack trace; unknown keys are dropped with a warning.
+
 ### Input optimizer
 
-Set `input_optimizer` in the global `config.json` to optimize request bodies before they are sent to the selected circuit:
-
-```jsonc
-{
-  "input_optimizer": "none"     // default: disabled
-  // "input_optimizer": "llmtrim"
-}
-```
+Set `input_optimizer` in the global `config.json` (or run `xrouter config set input_optimizer llmtrim`) to optimize request bodies before they are sent to the selected circuit:
 
 `llmtrim` runs locally through its WebAssembly build; no separate install, daemon, or network call is needed. It uses llmtrim's `safe` preset, which is **input-only**: it performs deterministic, lossless transforms (for example compacting JSON into TOON format) without injecting output-shaping instructions. The WASM asset is bundled with xrouter, so the curl installer remains self-contained.
 

@@ -161,6 +161,14 @@ the anti-example).
   credentials file by the CLI and injected by the proxy, never printed.
 - Honor the general-purpose variables: `NO_COLOR` (and check `TERM=dumb`),
   `DEBUG` for verbose output, `HTTP(S)_PROXY`/`NO_PROXY` for network calls.
+- **User-facing settings always have a validated setter.** Every key in
+  `config.json` that a user may change is writable through `xrouter config set`
+  (validating against the agent registry, catalog cache, or enum before
+  writing). Error messages never direct users to hand-edit the file — they
+  name the command that fixes it. The read path still tolerates hand edits:
+  malformed JSON produces an actionable error naming the file, unknown keys
+  are dropped with a did-you-mean warning, and out-of-enum values are
+  rejected with the valid choices.
 
 ## House conventions
 
@@ -239,6 +247,12 @@ Previously open, now closed:
    shells (no TTY on stdin) now print the top-level help to stdout and exit
    0 — gh's bare-launch convention — instead of hanging silently.
    Documented in the README under Agents.
+8. ~~**Config changes require hand-editing `config.json`.**~~ Closed: the
+   `xrouter config` group (`list`/`get`/`set`/`unset`/`path`) validates every
+   write, and the read path tolerates hand edits — malformed JSON gives an
+   actionable error, unknown keys are dropped with a did-you-mean,
+   out-of-enum values are rejected with the valid choices. Error messages
+   now name the command, never the file to hand-edit.
 
 Still open, in priority order (evidence from probing the installed build
 0.3.28 on 2026-12-14 unless noted):

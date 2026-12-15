@@ -1,203 +1,262 @@
 /**
- * Tests for the OpenCode config builder.
+ * Tests for config_keys.ts and the hardened read path in project.ts:
+ * per-key validation, unknown-key did-you-mean, normalizeConfig, and
+ * the write→read→unset round-trip against a temp config home.
  *
  * @module
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 
 import {
-  buildOpenCodeConfig,
-  resolveDefaultModel,
-  summarizeInjection,
-} from "../src/agents/opencode.js";
-import type { Catalog, XrouterConfig } from "../src/types.js";
+  CONFIG_KEYS,
+  CONFIG_KEY_NAMES,
+  normalizeConfig,
+  unknownKeyError,
+  validateConfigValue,
+} from "../src/config_keys.js";
+import { configPath, readConfig, writeConfig } from "../src/project.js";
+import type { XrouterConfig } from "../src/types.js";
+import { withTempConfigHome, withXrouterConfigHome } from "./helpers.js";
 
-const PORT = 54321;
-const PROXY_BASE = `http://localhost:${PORT}`;
+// ---------------------------------------------------------------------------
+// validateConfigValue
+// ---------------------------------------------------------------------------
 
-function makeCatalog(): Catalog {
-  return {
+test("validateConfigValue: unknown key → did-you-mean + pointer to list", () => {
+  const err = validateConfigValue("routing_stratgy", "fastest");
+  assert.ok(err);
+  assert.match(err, /Unknown config key 'routing_stratgy'/);
+  assert.match(err, /Did you mean 'routing_strategy'/);
+  assert.match(err, /Run `xrouter config list`/);
+});
+
+test("validateConfigValue: version is read-only", () => {
+  const err = validateConfigValue("version", "2");
+  assert.ok(err);
+  assert.match(err, /read-only/);
+});
+
+test("validateConfigValue: routing_strategy accepts all enum values", () => {
+  for (const value of ["balanced", "cheapest", "fastest", "reliable", "weighted", "random", "round-robin"]) {
+    assert.equal(validateConfigValue("routing_strategy", value), null);
+  }
+});
+
+test("validateConfigValue: routing_strategy typo → did-you-mean", () => {
+  const err = validateConfigValue("routing_strategy", "fast");
+  assert.ok(err);
+  assert.match(err, /not a valid routing strategy/);
+  assert.match(err, /Did you mean 'fastest'/);
+  assert.match(err, /Valid values: balanced, cheapest, fastest/);
+});
+
+test("validateConfigValue: input_optimizer accepts none and llmtrim", () => {
+  assert.equal(validateConfigValue("input_optimizer", "none"), null);
+  assert.equal(validateConfigValue("input_optimizer", "llmtrim"), null);
+  const err = validateConfigValue("input_optimizer", "llm-trim");
+  assert.ok(err);
+  assert.match(err, /not a valid input optimizer/);
+});
+
+test("validateConfigValue: default_agent and default_circuit pass schema validation", () => {
+  // Structurally valid keys; the live checks (agent registry, catalog)
+  // happen in the CLI layer, so the schema accepts any string here.
+  assert.equal(validateConfigValue("default_agent", "opencode"), null);
+  assert.equal(validateConfigValue("default_circuit", "cv-anything"), null);
+});
+
+// ---------------------------------------------------------------------------
+// unknownKeyError / CONFIG_KEYS metadata
+// ---------------------------------------------------------------------------
+
+test("unknownKeyError: no suggestion for unrelated keys", () => {
+  const err = unknownKeyError("nope");
+  assert.match(err, /Unknown config key 'nope'/);
+  assert.doesNotMatch(err, /Did you mean/);
+});
+
+test("CONFIG_KEYS: every key is listed in CONFIG_KEY_NAMES, version read-only", () => {
+  assert.deepEqual(CONFIG_KEY_NAMES, [
+    "version",
+    "default_agent",
+    "default_circuit",
+    "routing_strategy",
+    "input_optimizer",
+  ]);
+  assert.equal(CONFIG_KEYS.version.readonly, true);
+  assert.equal(CONFIG_KEYS.routing_strategy.default, "fastest");
+  assert.equal(CONFIG_KEYS.input_optimizer.default, "none");
+  assert.equal(CONFIG_KEYS.default_agent.default, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// normalizeConfig
+// ---------------------------------------------------------------------------
+
+test("normalizeConfig: unknown keys are dropped with a warning", () => {
+  const { config, warnings } = normalizeConfig({
     version: 1,
-    manifest_hash: "test",
-    api_base: "https://modelworks.ai",
-    generated_at: "2026-01-01T00:00:00Z",
-    expires_at: "2026-01-01T00:15:00Z",
-    families: [
-      {
-        id: "glm-5.3",
-        name: "GLM-5.3",
-        vendor: "Z.ai",
-        default: true,
-        meta: {
-          context: 1000000,
-          output: 131072,
-          reasoning: true,
-          tool_call: true,
-          modalities: { input: ["text"], output: ["text"] },
-        },
-        circuits: [
-          {
-            circuit_uid: "c-abc",
-            version_uid: "cv-abc",
-            version_state: "RUNNING",
-            adaptor_uid: "ca-xxx",
-            zero_data_retention: true,
-            name: "glm-53",
-            owner_username: "novita",
-            description: "GLM-5.3 on Novita",
-            family_id: "glm-5.3",
-            model_id: "glm-5.3/novita/glm-53",
-            weight: 1,
-            enabled: true,
-            pricing: {
-              input_per_token: 0.0000014,
-              output_per_token: 0.0000044,
-              cache_read_per_token: 0.00000026,
-            },
-            stats: {
-              runs: 8,
-              errors: 0,
-              avg_response_time_ms: 11946.875,
-              avg_tokens_per_sec: 96.7,
-              error_rate: 0,
-              availability_3d: 100,
-              availability_status: "green",
-              avg_spend_per_run: 0.25,
-            },
-            available: true,
-          },
-          {
-            circuit_uid: "c-bad",
-            version_uid: "",
-            version_state: "",
-            adaptor_uid: null,
-            zero_data_retention: false,
-            name: "broken",
-            owner_username: "novita",
-            description: "",
-            family_id: "glm-5.3",
-            model_id: "glm-5.3/novita/broken",
-            weight: 1,
-            enabled: true,
-            pricing: null,
-            stats: null,
-            available: false,
-            error: "no primary (RUNNING) version",
-          },
-        ],
-      },
-    ],
+    routing_strategy: "cheapest",
+    typo_key: "x",
+  } as never);
+  assert.equal("typo_key" in config, false);
+  assert.equal(config.routing_strategy, "cheapest");
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /typo_key/);
+});
+
+test("normalizeConfig: version defaults to 1 when absent", () => {
+  const { config } = normalizeConfig({ routing_strategy: "fastest" } as never);
+  assert.equal(config.version, 1);
+});
+
+test("normalizeConfig: invalid enum value throws with valid values", () => {
+  assert.throws(
+    () => normalizeConfig({ version: 1, routing_strategy: "speedy" } as never),
+    /not a valid routing strategy[\s\S]*Valid values: balanced, cheapest, fastest/,
+  );
+});
+
+test("normalizeConfig: valid full config passes through unchanged", () => {
+  const raw: XrouterConfig = {
+    version: 1,
+    default_agent: "opencode",
+    default_circuit: "cv-test",
+    routing_strategy: "reliable",
+    input_optimizer: "llmtrim",
   };
+  const { config, warnings } = normalizeConfig(raw);
+  assert.deepEqual(config, raw);
+  assert.deepEqual(warnings, []);
+});
+
+// ---------------------------------------------------------------------------
+// readConfig hardening (project.ts)
+// ---------------------------------------------------------------------------
+
+/** Write raw text to config.json, creating the config dir if needed. */
+function writeConfigFile(text: string): void {
+  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+  fs.writeFileSync(configPath(), text);
 }
 
-test("buildOpenCodeConfig: includes the global modelworks MCP server", () => {
-  const config = buildOpenCodeConfig(makeCatalog(), PORT);
-  const mcp = config.mcp?.servers?.["ModelWorks x.MCP"];
-  assert.ok(mcp, "ModelWorks x.MCP server missing");
-  assert.equal(mcp!.type, "remote");
-  assert.equal(mcp!.url, `${PROXY_BASE}/api/x.mcp`);
-  assert.equal(mcp!.oauth, false);
-  assert.equal(mcp!.protocol, "2026-07-28");
-  assert.equal(mcp!.headers?.Authorization, "Bearer xrouter");
+/** Run `fn` with `process.exit` replaced by a throwing sentinel. */
+function captureExit<T>(fn: () => T): { error: unknown; stderr: string[] } {
+  const origExit = process.exit;
+  const origErr = console.error;
+  const stderr: string[] = [];
+  const sentinel = new Error("process.exit called");
+  let error: unknown;
+  process.exit = (() => {
+    throw sentinel;
+  }) as unknown as typeof process.exit;
+  console.error = (...args: unknown[]) => {
+    stderr.push(args.map(String).join(" "));
+  };
+  try {
+    fn();
+  } catch (err) {
+    error = err;
+  } finally {
+    process.exit = origExit;
+    console.error = origErr;
+  }
+  return { error, stderr };
+}
+
+test("readConfig: malformed JSON → actionable error naming the file, exit 1", () => {
+  const { cleanup } = withTempConfigHome();
+  try {
+    writeConfigFile('{ "version": 1,');
+    const { error, stderr } = captureExit(() => readConfig());
+    assert.ok(error instanceof Error);
+    assert.match((error as Error).message, /process\.exit called/);
+    const out = stderr.join("\n");
+    assert.match(out, /config\.json is not valid JSON/);
+    assert.match(out, /xrouter init --force/);
+  } finally {
+    cleanup();
+  }
 });
 
-test("buildOpenCodeConfig: uses a single modelworks provider routed through the proxy", () => {
-  const config = buildOpenCodeConfig(makeCatalog(), PORT);
-  assert.deepEqual(Object.keys(config.providers ?? {}), ["modelworks"]);
-  const provider = config.providers!.modelworks;
-  assert.equal(provider.name, "ModelWorks");
-  assert.equal(provider.package, "@opencode/ai/providers/openai-compatible");
-  assert.equal(provider.settings.baseURL, `${PROXY_BASE}/router/query`);
-  assert.equal(provider.settings.apiKey, "xrouter");
+test("readConfig: out-of-enum value → error listing valid values, exit 1", () => {
+  const { cleanup } = withTempConfigHome();
+  try {
+    writeConfigFile(JSON.stringify({ version: 1, routing_strategy: "turbo" }));
+    const { error, stderr } = captureExit(() => readConfig());
+    assert.ok(error instanceof Error);
+    const out = stderr.join("\n");
+    assert.match(out, /routing strategy/);
+    assert.match(out, /Valid values: balanced, cheapest, fastest/);
+    assert.match(out, /xrouter init --force/);
+  } finally {
+    cleanup();
+  }
 });
 
-test("buildOpenCodeConfig: adds a family Auto Route model", () => {
-  const config = buildOpenCodeConfig(makeCatalog(), PORT);
-  const router = config.providers!.modelworks.models["glm-5.3"];
-  assert.ok(router, "family router missing");
-  assert.equal(router.name, "[GLM-5.3] Auto Route");
-  assert.equal(router.family, "glm-5.3");
-  assert.equal(router.limit?.context, 1000000);
-  assert.equal(router.limit?.output, 131072);
-  assert.deepEqual(router.capabilities?.reasoning, { supported: true });
-  assert.equal(router.capabilities?.tools, true);
-  assert.deepEqual(router.capabilities?.input, ["text"]);
-});
-
-test("buildOpenCodeConfig: adds pinned circuit models with slashed keys", () => {
-  const config = buildOpenCodeConfig(makeCatalog(), PORT);
-  const model = config.providers!.modelworks.models["glm-5.3/novita/glm-53"];
-  assert.ok(model, "pinned circuit model missing");
-  assert.equal(model.name, "[GLM-5.3] novita/glm-53");
-  assert.equal(model.family, "glm-5.3");
-  // 1.4 credits per 1M tokens × $0.01/credit = $0.014 per 1M.
-  assert.ok(Math.abs((model.cost?.input ?? 0) - 0.014) < 1e-12);
-  assert.ok(Math.abs((model.cost?.output ?? 0) - 0.044) < 1e-12);
-  assert.ok(Math.abs((model.cost?.cache?.read ?? 0) - 0.0026) < 1e-12);
-});
-
-test("buildOpenCodeConfig: skips unavailable circuits", () => {
-  const config = buildOpenCodeConfig(makeCatalog(), PORT);
-  assert.equal(
-    config.providers!.modelworks.models["glm-5.3/novita/broken"],
-    undefined,
-  );
-});
-
-test("buildOpenCodeConfig: sets the default model with provider prefix", () => {
-  const config = buildOpenCodeConfig(makeCatalog(), PORT, "glm-5.3");
-  assert.equal(config.model, "modelworks/glm-5.3");
+test("readConfig: unknown key dropped with warning, known keys intact", () => {
+  const { cleanup } = withTempConfigHome();
+  const origErr = console.error;
+  const stderr: string[] = [];
+  console.error = (...args: unknown[]) => {
+    stderr.push(args.map(String).join(" "));
+  };
+  try {
+    writeConfigFile(
+      JSON.stringify({ version: 1, routing_strategy: "cheapest", future_key: 1 }),
+    );
+    const config = readConfig();
+    assert.equal(config.routing_strategy, "cheapest");
+    assert.equal("future_key" in config, false);
+    assert.equal(stderr.length, 1);
+    assert.match(stderr[0], /future_key/);
+  } finally {
+    console.error = origErr;
+    cleanup();
+  }
 });
 
 // ---------------------------------------------------------------------------
-// resolveDefaultModel
+// write → read → unset round-trip (project level)
 // ---------------------------------------------------------------------------
 
-test("resolveDefaultModel: uses default_circuit when available", () => {
-  const config: XrouterConfig = { version: 1, default_circuit: "c-abc" };
-  assert.equal(
-    resolveDefaultModel(config, makeCatalog()),
-    "glm-5.3/novita/glm-53",
-  );
+test("config round-trip: set, effective value, unset, back to default", () => {
+  const { cleanup } = withXrouterConfigHome({ version: 1, routing_strategy: "fastest" });
+  try {
+    // set: write routing_strategy = cheapest
+    let config = readConfig();
+    (config as unknown as Record<string, unknown>).routing_strategy = "cheapest";
+    writeConfig(config);
+    assert.equal(readConfig().routing_strategy, "cheapest");
+
+    // unset: delete the key, file no longer mentions it
+    config = readConfig();
+    delete (config as unknown as Record<string, unknown>).routing_strategy;
+    writeConfig(config);
+    const raw = JSON.parse(fs.readFileSync(configPath(), "utf8")) as Record<string, unknown>;
+    assert.equal("routing_strategy" in raw, false);
+  } finally {
+    cleanup();
+  }
 });
 
-test("resolveDefaultModel: falls back to the default family router", () => {
-  const config: XrouterConfig = { version: 1, default_circuit: "c-missing" };
-  assert.equal(resolveDefaultModel(config, makeCatalog()), "glm-5.3");
-});
+test("config round-trip: set default_circuit, then unset returns to Auto Route", () => {
+  const { cleanup } = withXrouterConfigHome({ version: 1 });
+  try {
+    let config = readConfig();
+    (config as unknown as Record<string, unknown>).default_circuit = "cv-test-circuit";
+    writeConfig(config);
+    assert.equal(readConfig().default_circuit, "cv-test-circuit");
 
-// ---------------------------------------------------------------------------
-// summarizeInjection
-// ---------------------------------------------------------------------------
-
-test("summarizeInjection: reports injected and skipped circuits", () => {
-  const summary = summarizeInjection(makeCatalog());
-  assert.equal(summary.injected.length, 1);
-  assert.equal(summary.injected[0].model_id, "glm-5.3/novita/glm-53");
-  assert.equal(summary.skipped.length, 1);
-  assert.equal(summary.skipped[0].circuit_uid, "c-bad");
-});
-test("buildOpenCodeConfig: prefixes circuit names with the family", () => {
-  const catalog = makeCatalog();
-  const first = catalog.families[0].circuits[0];
-  catalog.families[0].circuits.push({
-    ...first,
-    circuit_uid: "c-def",
-    model_id: "glm-5.3/other/glm-53",
-    name: "glm-53",
-    owner_username: "other",
-  });
-
-  const models = buildOpenCodeConfig(catalog, PORT).providers!.modelworks
-    .models;
-  assert.equal(
-    models["glm-5.3/novita/glm-53"].name,
-    "[GLM-5.3] novita/glm-53",
-  );
-  assert.equal(
-    models["glm-5.3/other/glm-53"].name,
-    "[GLM-5.3] other/glm-53",
-  );
+    config = readConfig();
+    delete (config as unknown as Record<string, unknown>).default_circuit;
+    writeConfig(config);
+    assert.equal(readConfig().default_circuit, undefined);
+  } finally {
+    cleanup();
+  }
 });

@@ -89,13 +89,13 @@ export function resolveAgent(
     if (!agent) {
       return {
         ok: false,
-        message: `Default agent "${defaultAgent}" is not a known agent. Supported: ${BUILTIN_AGENTS.map((a) => a.name).join(", ")}. Fix "default_agent" in ~/.config/xrouter/config.json.`,
+        message: `Default agent "${defaultAgent}" is not a known agent. Supported: ${BUILTIN_AGENTS.map((a) => a.name).join(", ")}. Run 'xrouter config set default_agent <name>' to fix it.`,
       };
     }
     if (!isAgentAvailable(agent)) {
       return {
         ok: false,
-        message: `Default agent "${defaultAgent}" is not installed. Install it, or change "default_agent" in ~/.config/xrouter/config.json to an installed agent.\n\nSupported agents: ${BUILTIN_AGENTS.map((a) => `  ${a.name} (${a.binary})`).join("\n")}`,
+        message: `Default agent "${defaultAgent}" is not installed. Install it, or run 'xrouter config set default_agent <name>' to switch to an installed agent.\n\nSupported agents: ${BUILTIN_AGENTS.map((a) => `  ${a.name} (${a.binary})`).join("\n")}`,
       };
     }
     return { ok: true, agent };
@@ -126,7 +126,7 @@ export function resolveAgent(
     }
     return {
       ok: false,
-      message: `No default agent set and multiple are installed. Set "default_agent" in ~/.config/xrouter/config.json to one of: ${available.map((a) => a.name).join(", ")}.`,
+      message: `No default agent set and multiple are installed. Run 'xrouter config set default_agent <name>' to choose one of: ${available.map((a) => a.name).join(", ")}.`,
     };
   }
 
