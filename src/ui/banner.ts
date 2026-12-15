@@ -7,10 +7,7 @@
  * @module
  */
 
-const BOLD = "\x1b[1m";
-const DIM = "\x1b[2m";
-const GREEN = "\x1b[32m";
-const RESET = "\x1b[0m";
+import { palette } from "./color.js";
 
 /** Product display name shown in the wizard header. */
 export const PRODUCT_NAME = "quack";
@@ -23,8 +20,9 @@ export const GITHUB_URL = "github.com/modelworks-ai/quack";
  * blank line before the step output.
  */
 export function printBanner(version: string): void {
+  const C = palette(process.stdout);
   console.log(
-    `\n${BOLD}${PRODUCT_NAME}${RESET} ${version}\n${DIM}${GITHUB_URL}${RESET}\n`,
+    `\n${C.bold}${PRODUCT_NAME}${C.reset} ${version}\n${C.dim}${GITHUB_URL}${C.reset}\n`,
   );
 }
 
@@ -33,6 +31,7 @@ export function printBanner(version: string): void {
  * `note` renders as a dim trailing `(...)`, e.g. `(already connected)`.
  */
 export function printStepDone(text: string, note?: string): void {
-  const suffix = note ? ` ${DIM}(${note})${RESET}` : "";
-  console.log(`${GREEN}✓${RESET} ${text}${suffix}`);
+  const C = palette(process.stdout);
+  const suffix = note ? ` ${C.dim}(${note})${C.reset}` : "";
+  console.log(`${C.green}✓${C.reset} ${text}${suffix}`);
 }
