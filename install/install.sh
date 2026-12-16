@@ -3,14 +3,18 @@
 # xrouter installer — bash bootstrap phase.
 #
 # This script does the minimum needed to get Node running, then hands off
-# to the Node installer (dist/install.js inside the npm tarball) which
+# to the Node installer (dist/install.js inside the release tarball) which
 # handles the actual install with spinners, progress, and PATH config.
 #
+# Tarballs are downloaded from GitHub Releases (never the npm registry) and
+# verified against the published SHA256 before extraction.
+#
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash
 #
 # Options:
 #   -v, --version <version>   Install a specific version
+#   --target <dir>            Install into <dir> instead of ~/.xrouter
 #   --no-modify-path          Don't modify shell config files
 #   -h, --help                Display this help message
 #
@@ -22,7 +26,7 @@
 set -euo pipefail
 
 APP=xrouter
-PACKAGE_NAME="@modelworks/xrouter"
+GITHUB_REPO="modelworks-ai/xrouter"
 INSTALL_DIR="$HOME/.xrouter"
 NODE_DIR="$INSTALL_DIR/node"
 
@@ -91,10 +95,11 @@ usage() {
 xrouter Installer
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash
 
 Options:
   -v, --version <version>   Install a specific version (e.g., 0.1.0)
+  --target <dir>            Install into <dir> instead of ~/.xrouter
   --no-modify-path          Don't modify shell config files (.zshrc, .bashrc, etc.)
   -h, --help                Display this help message
 
@@ -106,6 +111,7 @@ EOF
 }
 
 requested_version=""
+target_dir=""
 no_modify_path=false
 
 while [ $# -gt 0 ]; do
@@ -117,6 +123,11 @@ while [ $# -gt 0 ]; do
     -v|--version)
       [ -n "${2:-}" ] || abort "--version requires a version argument"
       requested_version="$2"
+      shift 2
+      ;;
+    --target)
+      [ -n "${2:-}" ] || abort "--target requires a directory argument"
+      target_dir="$2"
       shift 2
       ;;
     --no-modify-path)
@@ -249,19 +260,33 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Version resolution
+# Version resolution (GitHub Releases — never the npm registry)
 # ---------------------------------------------------------------------------
 
-if [ -z "$requested_version" ]; then
-  metadata="$(curl -fsSL "https://registry.npmjs.org/${PACKAGE_NAME}/latest" || true)"
-  specific_version="$(echo "$metadata" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' | head -1)"
-  tarball_url="$(echo "$metadata" | sed -n 's/.*"tarball":"\([^"]*\)".*/\1/p' | head -1)"
+# Extract a field from the release JSON: first "browser_download_url" whose
+# value ends in the given suffix, or the tag_name.
+release_asset_url() {
+  echo "$1" | tr ',' '\n' | sed -n "s/.*\"browser_download_url\": *\"\([^\"]*$2\)\".*/\1/p" | head -1
+}
 
-  [ -z "$specific_version" ] || [ -z "$tarball_url" ] && abort "Failed to fetch latest version from npm registry."
+if [ -z "$requested_version" ]; then
+  release_json="$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" || true)"
+  specific_version="$(echo "$release_json" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+  specific_version="${specific_version#v}"
+
+  [ -n "$specific_version" ] || abort "Failed to resolve the latest release from ${GITHUB_REPO} (no releases published yet?)."
 else
   specific_version="${requested_version#v}"
-  tarball_url="https://registry.npmjs.org/${PACKAGE_NAME}/-/xrouter-${specific_version}.tgz"
+  release_json="$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/tags/v${specific_version}" || true)"
+
+  [ -n "$release_json" ] || abort "Failed to fetch release v${specific_version} from ${GITHUB_REPO}."
 fi
+
+tarball_url="$(release_asset_url "$release_json" '\.tar\.gz')"
+sha256_url="$(release_asset_url "$release_json" '\.sha256')"
+
+[ -n "$tarball_url" ] || abort "Release v${specific_version} has no .tar.gz asset."
+[ -n "$sha256_url" ] || abort "Release v${specific_version} has no .sha256 asset; refusing to install unverified."
 
 # ---------------------------------------------------------------------------
 # Confirmation prompt (Homebrew pattern)
@@ -346,7 +371,7 @@ download_with_progress() {
 }
 
 # ---------------------------------------------------------------------------
-# Download & extract the npm tarball
+# Download & verify the release tarball
 # ---------------------------------------------------------------------------
 
 ohai "Downloading ${APP} ${specific_version}..."
@@ -355,11 +380,37 @@ tmp_dir="${TMPDIR:-/tmp}/xrouter_install_$$"
 mkdir -p "$tmp_dir"
 trap 'rm -rf "$tmp_dir"' EXIT
 
-filename="xrouter-${specific_version}.tgz"
+filename="xrouter-v${specific_version}.tar.gz"
 
 if ! download_with_progress "$tarball_url" "$tmp_dir/$filename"; then
   curl -f -# -L -o "$tmp_dir/$filename" "$tarball_url"
 fi
+
+# ---------------------------------------------------------------------------
+# SHA256 verification — fail closed. Never extract an unverified tarball.
+# ---------------------------------------------------------------------------
+
+curl -fsL -o "$tmp_dir/$filename.sha256" "$sha256_url" || abort "Failed to download the SHA256 checksum."
+
+expected_sha="$(awk '{print $1}' "$tmp_dir/$filename.sha256")"
+[ -n "$expected_sha" ] || abort "Checksum file is empty."
+
+actual_sha=""
+if command -v sha256sum >/dev/null 2>&1; then
+  actual_sha="$(sha256sum "$tmp_dir/$filename" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+  actual_sha="$(shasum -a 256 "$tmp_dir/$filename" | awk '{print $1}')"
+else
+  abort "Neither sha256sum nor shasum is available; cannot verify the download."
+fi
+
+if [ "$actual_sha" != "$expected_sha" ]; then
+  abort "Checksum mismatch for ${filename}.
+  expected: ${expected_sha}
+  actual:   ${actual_sha}
+The download may be corrupted or tampered with. Aborting."
+fi
+info "Checksum verified: ${actual_sha}"
 
 tar -xzf "$tmp_dir/$filename" -C "$tmp_dir"
 
@@ -369,6 +420,7 @@ tar -xzf "$tmp_dir/$filename" -C "$tmp_dir"
 
 # Build args for the Node installer.
 node_installer_args="--version $specific_version"
+[ -n "$target_dir" ] && node_installer_args="$node_installer_args --target $target_dir"
 [ "$no_modify_path" = "true" ] && node_installer_args="$node_installer_args --no-modify-path"
 [ -n "$BUNDLED_NODE_FLAG" ] && node_installer_args="$node_installer_args $BUNDLED_NODE_FLAG"
 

@@ -41,6 +41,9 @@ export type RoutingStrategy =
 /** Optional request-body optimization before forwarding to a circuit. */
 export type InputOptimizerName = "none" | "llmtrim";
 
+/** Router context optimizer modes (`none` keeps `input_optimizer` semantics). */
+export type ContextOptimizerName = "none" | "router";
+
 /** Model metadata that belongs to a family rather than a single circuit. */
 export interface ModelMeta {
   context?: number;
@@ -169,10 +172,32 @@ export interface XrouterConfig {
    */
   routing_strategy?: RoutingStrategy;
   /**
+   * Only route to zero-data-retention circuits. Auto-route families
+   * drop their retaining circuits; a pinned non-ZDR circuit yields no
+   * targets. Defaults to `false`.
+   */
+  zdr_only?: boolean;
+  /**
    * Optimize request bodies before they are sent to the selected circuit.
    * Defaults to `none` (disabled).
    */
   input_optimizer?: InputOptimizerName;
+  /**
+   * Router context optimizer: keeps a shadow transcript in the xrouter
+   * config home and splices frozen compact segments back verbatim.
+   * Defaults to `none` (off). When `router`, applies only to OpenAI-shaped
+   * chat bodies; `input_optimizer` is then ignored for those requests.
+   */
+  context_optimizer?: ContextOptimizerName;
+  /**
+   * Circuit UID (or ModelWorks model key) the historian's compaction
+   * calls route to. Required when `context_optimizer` is `router`.
+   */
+  historian_model?: string;
+  /** Tokens always served verbatim by the context optimizer. Default 24000. */
+  context_recency_tokens?: number;
+  /** Uncompacted-token threshold that triggers a historian run. Default 16000. */
+  context_compact_threshold?: number;
 }
 
 /** `~/.config/xrouter/state.json` — per-user state (e.g. last agent used). */
@@ -280,6 +305,12 @@ export interface ProxyOptions {
   router?: ProxyRouter;
   /** Optional request-body optimizer for circuit/adaptor queries. */
   optimizer?: RequestOptimizer | null;
+  /**
+   * Optional router context optimizer. Takes precedence over `optimizer`
+   * for chat bodies: when it applies (changed body or reported stage), the
+   * llmtrim optimizer is skipped for that request entirely.
+   */
+  contextOptimizer?: RequestOptimizer | null;
   onLog?: (method: string, path: string, status: number) => void;
   onDebug?: (entry: string) => void;
   onRunComplete?: (runUid: string) => void;

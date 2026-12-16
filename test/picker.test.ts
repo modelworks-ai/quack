@@ -131,9 +131,18 @@ test("buildModelCandidates: default family's Auto Route first, recommended", () 
   assert.equal(candidates[0].circuitUid, null);
   assert.equal(candidates[0].recommended, true);
 
-  // Only one auto-route row, and only for the default family.
+  // One Auto Route row per family with usable circuits; only the
+  // default family's row is recommended (claude-z has no usable
+  // circuits, so no row at all).
   const autoRoutes = candidates.filter((c) => c.kind === "auto-route");
-  assert.equal(autoRoutes.length, 1);
+  assert.deepEqual(
+    autoRoutes.map((c) => c.familyId),
+    ["gpt-x", "deepseek-v4"],
+  );
+  assert.deepEqual(
+    autoRoutes.map((c) => c.recommended),
+    [true, false],
+  );
 });
 
 test("buildModelCandidates: skips unavailable and disabled circuits", () => {
@@ -220,14 +229,18 @@ test("filterAndRankCandidates: family id prefix outranks vendor substring", () =
   const candidates = buildModelCandidates(catalog);
   const matches = filterAndRankCandidates(candidates, "zeta");
 
-  // 3 matches: zeta's Auto Route row (families[0] is the fallback default
-  // family when none is flagged `default: true`), c-zeta-1, and the
-  // vendor-substring alpha row — in ranking order.
-  assert.equal(matches.length, 3);
+  // 4 matches: zeta's Auto Route row and c-zeta-1 (family-id prefix,
+  // +50) outrank alpha's Auto Route row and c-alpha-1 (vendor
+  // substring, +30) — with the family's AR row before its circuits
+  // within each band (families[0] is the fallback default family when
+  // none is flagged `default: true`).
+  assert.equal(matches.length, 4);
   assert.equal(matches[0].kind, "auto-route");
   assert.equal(matches[0].familyId, "zeta");
   assert.equal(matches[1].circuitUid, "c-zeta-1");
-  assert.equal(matches[2].circuitUid, "c-alpha-1");
+  assert.equal(matches[2].kind, "auto-route");
+  assert.equal(matches[2].familyId, "alpha");
+  assert.equal(matches[3].circuitUid, "c-alpha-1");
 });
 
 test("filterAndRankCandidates: multi-token queries are AND-ed", () => {
@@ -327,6 +340,20 @@ test("resolveModelQuery: none", () => {
   assert.equal(resolveModelQuery(candidates, "zzz").kind, "none");
   assert.equal(resolveModelQuery(candidates, "").kind, "none");
   assert.equal(resolveModelQuery(candidates, "   ").kind, "none");
+});
+
+test("resolveModelQuery: bare family id resolves to that family's auto-route row", () => {
+  const candidates = buildModelCandidates(makeCatalog());
+  // "deepseek-v4" would fuzzy-match both the family's auto-route row
+  // and its circuit (same familyId score) — the exact-family rule
+  // makes it uniquely the auto-route pick.
+  const res = resolveModelQuery(candidates, "deepseek-v4");
+  assert.equal(res.kind, "unique");
+  assert.equal(res.kind === "unique" && res.candidate.kind, "auto-route");
+  assert.equal(res.kind === "unique" && res.candidate.familyId, "deepseek-v4");
+  // Case-insensitive, like the exact-UID rule.
+  const upper = resolveModelQuery(candidates, "DeepSeek-V4");
+  assert.equal(upper.kind, "unique");
 });
 
 // ---------------------------------------------------------------------------

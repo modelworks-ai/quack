@@ -119,7 +119,34 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
 
         // Optimize the request body after route selection so the router sees
         // the original model/request shape. Fail open on any optimizer error.
-        if (isAdaptorQuery && body && opts.optimizer) {
+        // The router context optimizer and the llmtrim optimizer are
+        // mutually exclusive per body (#3770/#3781): when the context
+        // optimizer is active it owns the wire bytes — its shadow store
+        // records the exact body it returned, and any further trimming
+        // would both bust the provider prompt cache (the body is
+        // cache-stable by construction) and desync the store's
+        // wire_body_sha from the bytes actually sent.
+        if (isAdaptorQuery && body && opts.contextOptimizer) {
+          const optimizeStart = Date.now();
+          try {
+            const optimized = await opts.contextOptimizer.optimize(body);
+            body = Buffer.from(optimized.body);
+            const elapsed = Date.now() - optimizeStart;
+            debug(
+              `context optimizer (${opts.contextOptimizer.name}): ` +
+                `${optimized.inputTokensBefore} → ${optimized.inputTokensAfter} tokens ` +
+                `(frozen ${optimized.frozenInputTokens}), ` +
+                `${optimized.changed ? "applied" : "unchanged"} ` +
+                `[${optimized.appliedStages.join(", ")}] (${elapsed}ms)`,
+            );
+          } catch (err) {
+            debug(
+              `context optimizer (${opts.contextOptimizer.name}) failed, forwarding original: ${
+                (err as Error).message
+              }`,
+            );
+          }
+        } else if (isAdaptorQuery && body && opts.optimizer) {
           const optimizeStart = Date.now();
           try {
             const optimized = await opts.optimizer.optimize(body);

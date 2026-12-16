@@ -27,6 +27,7 @@ export const TOP_LEVEL_COMMANDS: readonly string[] = [
   "agent",
   "auth",
   "config",
+  "context",
   "wallet",
   "help",
 ];

@@ -22,6 +22,8 @@ import { fetchRunFromApi, saveRunRecord } from "../history.js";
 import { createInputOptimizer } from "../optimizer.js";
 import { startProxy } from "../proxy.js";
 import { CatalogRouter } from "../router.js";
+import { createContextOptimizer } from "../context/index.js";
+import type { ContextOptimizer } from "../context/index.js";
 import type {
   Catalog,
   Credentials,
@@ -319,15 +321,70 @@ export async function runOpenCodeSession(
     process.stderr.write(`[xrouter] debug log: ${debugPath}\n`);
   }
 
+  const zdrOnly = ctx.config.zdr_only === true;
   const router = new CatalogRouter(
     ctx.catalog,
     ctx.config.routing_strategy ?? "fastest",
+    zdrOnly,
   );
+  if (zdrOnly) {
+    // zdr_only guarantees privacy at the cost of availability: warn
+    // at launch when a family's entire circuit set retains data, so
+    // requests to it will dead-end instead of failing silently.
+    for (const family of ctx.catalog.families) {
+      const routable = family.circuits.filter(
+        (c) => c.available && c.enabled && c.adaptor_uid,
+      );
+      if (routable.length > 0 && !routable.some((c) => c.zero_data_retention)) {
+        process.stderr.write(
+          `[xrouter] zdr_only: family '${family.id}' has no zero-data-retention circuits — its requests will fail.\n`,
+        );
+      }
+    }
+  }
   const optimizer = createInputOptimizer(ctx.config.input_optimizer);
   const runLookup = buildRunCircuitLookup(ctx.catalog);
 
   if (opts.debug && optimizer) {
     writeDebug(`input optimizer: ${optimizer.name}`);
+  }
+
+  // Router context optimizer (#3763): active only when explicitly
+  // configured. While it is active it owns the wire bytes and the llmtrim
+  // optimizer is suppressed (#3770/#3781) — the proxy enforces that by
+  // giving the contextOptimizer slot precedence.
+  let contextOptimizer: ContextOptimizer | null = null;
+  if (ctx.config.context_optimizer === "router") {
+    const historianModel = ctx.config.historian_model;
+    if (!historianModel) {
+      process.stderr.write(
+        "[xrouter] context_optimizer is 'router' but historian_model is not set; " +
+          "the context optimizer is disabled. Set it with: " +
+          "xrouter config set historian_model <model>\n",
+      );
+    } else {
+      const plan = await router.resolve(historianModel);
+      const target = plan?.targets[0] ?? null;
+      if (!target) {
+        process.stderr.write(
+          `[xrouter] historian_model '${historianModel}' did not resolve to an ` +
+            "available circuit; the context optimizer is disabled.\n",
+        );
+      } else {
+        contextOptimizer = createContextOptimizer({
+          configHome: getConfigDir(),
+          apiBase: ctx.apiBase,
+          getAccessToken: ctx.getAccessToken,
+          historianTarget: target,
+          recencyTokens: ctx.config.context_recency_tokens,
+          compactThreshold: ctx.config.context_compact_threshold,
+          onDebug: opts.debug ? (entry: string) => writeDebug(entry) : undefined,
+        });
+        if (opts.debug) {
+          writeDebug(`context optimizer: router (historian via ${target.model_id})`);
+        }
+      }
+    }
   }
 
   const proxy: ProxyHandle = await startProxy({
@@ -336,6 +393,7 @@ export async function runOpenCodeSession(
     refreshToken,
     router,
     optimizer,
+    contextOptimizer,
     onLog:
       opts.verbose || opts.debug
         ? (method, path, status) => {
@@ -399,6 +457,7 @@ export async function runOpenCodeSession(
       }
     }
     proxy.close();
+    contextOptimizer?.close();
     return { exitCode: null, proxyPort: proxy.port };
   }
 
@@ -475,6 +534,7 @@ export async function runOpenCodeSession(
   }
 
   proxy.close();
+  contextOptimizer?.close();
 
   if (debugFd !== undefined) {
     try {

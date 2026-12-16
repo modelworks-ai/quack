@@ -11,6 +11,7 @@ import { test } from "node:test";
 
 import { createInputOptimizer } from "../src/optimizer.js";
 import { startProxy } from "../src/proxy.js";
+import type { RequestOptimizer } from "../src/types.js";
 
 /** Start a mock upstream server that records requests. */
 function startUpstream(
@@ -700,6 +701,113 @@ test("proxy: sends an adaptor query through llmtrim before the mocked endpoint",
         false,
         "input optimizer must not inject output shaping",
       );
+    } finally {
+      proxy.close();
+    }
+  } finally {
+    upstream.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// context optimizer vs llmtrim precedence (#3781)
+// ---------------------------------------------------------------------------
+
+test("proxy: contextOptimizer owns the wire bytes — llmtrim never invoked, even on changed:false", async () => {
+  const seen: string[] = [];
+  const upstream = await startUpstream((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      seen.push(data);
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+
+  // A live llmtrim would rewrite the body; the spy fails the test if run.
+  const llmtrimSpy: RequestOptimizer = {
+    name: "llmtrim-spy",
+    optimize: async () => {
+      throw new Error("llmtrim must not run when contextOptimizer is active");
+    },
+  };
+
+  const contextOptimizer: RequestOptimizer = {
+    name: "mock-context",
+    optimize: async (body: Buffer) => {
+      const parsed = JSON.parse(body.toString("utf8")) as {
+        messages: { content: string }[];
+      };
+      const marker = parsed.messages[parsed.messages.length - 1]?.content;
+      if (marker === "throw") {
+        throw new Error("context optimizer exploded");
+      }
+      if (marker === "rewrite") {
+        return {
+          body: Buffer.from(body.toString("utf8").replace("rewrite", "REWRITTEN")),
+          inputTokensBefore: 100,
+          inputTokensAfter: 90,
+          frozenInputTokens: 50,
+          appliedStages: ["historian"],
+          changed: true,
+        };
+      }
+      // Passthrough with changed:false — the proxy must still not fall
+      // through to llmtrim (structural else-if, not a value check).
+      return {
+        body,
+        inputTokensBefore: 100,
+        inputTokensAfter: 100,
+        frozenInputTokens: 100,
+        appliedStages: [],
+        changed: false,
+      };
+    },
+  };
+
+  const originalFor = (content: string) =>
+    JSON.stringify({
+      model: "m",
+      messages: [
+        { role: "system", content: "You are a test." },
+        { role: "user", content },
+      ],
+    });
+
+  try {
+    const proxy = await startProxy({
+      apiBase: `http://localhost:${upstream.port}`,
+      getAccessToken: () => "tok",
+      refreshToken: async () => false,
+      optimizer: llmtrimSpy,
+      contextOptimizer,
+    });
+
+    try {
+      const post = (content: string) =>
+        fetch(
+          `http://localhost:${proxy.port}/api/circuit-adaptors/ca-test/query/chat/completions`,
+          {
+            method: "POST",
+            body: originalFor(content),
+            headers: { "content-type": "application/json" },
+          },
+        );
+
+      // 1. changed:false → original bytes forwarded verbatim, no llmtrim.
+      assert.equal((await post("unchanged")).status, 200);
+      assert.equal(seen[0], originalFor("unchanged"));
+
+      // 2. changed:true → the context optimizer's bytes reach upstream.
+      assert.equal((await post("rewrite")).status, 200);
+      assert.equal(seen[1].includes("REWRITTEN"), true);
+      assert.equal(seen[1].includes("rewrite"), false);
+
+      // 3. context optimizer throws → fail-open: original forwarded,
+      //    and still no llmtrim fallback.
+      assert.equal((await post("throw")).status, 200);
+      assert.equal(seen[2], originalFor("throw"));
     } finally {
       proxy.close();
     }

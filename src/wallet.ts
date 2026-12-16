@@ -24,7 +24,7 @@ import {
 } from "./api.js";
 import type { ApiCreditPack, ApiWallet } from "./api.js";
 import { withSpinner } from "./spinner.js";
-import { printTable } from "./ui/table.js";
+import { printFootnote, printTable } from "./ui/table.js";
 import { confirm } from "./ui/confirm.js";
 import { printStepDone } from "./ui/banner.js";
 import { fuzzySelect, type ModelCandidate } from "./ui/picker.js";
@@ -187,14 +187,10 @@ async function cmdTransactions(opts: {
   const page = meta.page ?? opts.page ?? 1;
   const limit = meta.limit ?? opts.limit ?? transactions.length;
   const pages = limit > 0 ? Math.ceil(total / limit) : 1;
-  if (!isQuietMode()) {
-    console.log(
-      `${C.dim}${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}${C.reset}`,
-    );
-    console.log(
-      `${C.dim}Run \`xrouter wallet transactions describe <txn-id>\` for full details.${C.reset}`,
-    );
-  }
+  printFootnote(
+    `${total.toLocaleString("en-US")} transaction${total === 1 ? "" : "s"} — page ${page} of ${pages}${pages > 1 ? " (use --page to see more)" : ""}`,
+    "Run `xrouter wallet transactions describe <txn-id>` for full details.",
+  );
 }
 
 // ---------------------------------------------------------------------------

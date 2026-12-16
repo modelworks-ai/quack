@@ -146,7 +146,9 @@ export async function runOnboarding(
     const picked = await modelStep(pickers, opts.loadCatalog);
     if (picked) {
       if (picked.kind === "auto-route") {
-        delete config.default_circuit;
+        // Pin the family id: the router picks among that family's
+        // circuits (auto-route with failover).
+        config.default_circuit = picked.familyId;
       } else if (picked.circuitUid) {
         config.default_circuit = picked.circuitUid;
       }

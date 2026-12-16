@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { printTable } from "../src/ui/table.js";
+import { printTable, printFootnote } from "../src/ui/table.js";
+import { resetGlobalFlags, setGlobalFlags } from "../src/ui/mode.js";
 
 /** Capture console.log output. */
 function captureLog(): { lines: string[]; restore: () => void } {
@@ -82,5 +83,41 @@ test("printTable: renders header, separator, and padded rows", () => {
   } finally {
     log.restore();
     cols.restore();
+  }
+});
+
+test("printFootnote: blank line above, multiple lines stay one block", () => {
+  const log = captureLog();
+  try {
+    printFootnote("Config file: /home/u/.config/xrouter/config.json", "Second pointer line");
+    // One leading blank line, then the lines together — no gap between them.
+    assert.equal(log.lines[0], "");
+    assert.equal(log.lines[1], "Config file: /home/u/.config/xrouter/config.json");
+    assert.equal(log.lines[2], "Second pointer line");
+    assert.equal(log.lines.length, 3);
+  } finally {
+    log.restore();
+  }
+});
+
+test("printFootnote: --quiet suppresses the footnote entirely", () => {
+  const log = captureLog();
+  setGlobalFlags({ quiet: true });
+  try {
+    printFootnote("Config file: /home/u/.config/xrouter/config.json");
+    assert.equal(log.lines.length, 0);
+  } finally {
+    log.restore();
+    resetGlobalFlags();
+  }
+});
+
+test("printFootnote: no lines prints nothing (not even the blank line)", () => {
+  const log = captureLog();
+  try {
+    printFootnote();
+    assert.equal(log.lines.length, 0);
+  } finally {
+    log.restore();
   }
 });

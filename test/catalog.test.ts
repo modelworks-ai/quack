@@ -16,9 +16,15 @@ import {
   formatCreditsPerMillion,
   formatUsdPerMillion,
   loadCatalog,
+  resolveDefaultModel,
   usdPerMillion,
 } from "../src/catalog.js";
-import type { Manifest } from "../src/types.js";
+import type {
+  Catalog,
+  CatalogCircuit,
+  Manifest,
+  XrouterConfig,
+} from "../src/types.js";
 import { mockFetch, withTempConfigHome } from "./helpers.js";
 
 const API = "https://api.test";
@@ -238,4 +244,104 @@ test("formatCreditsPerMillion: readable credit prices", () => {
   assert.equal(formatCreditsPerMillion(0.00000075), "0.75 Cr");
   assert.equal(formatCreditsPerMillion(0.000000075), "0.075 Cr");
   assert.equal(formatCreditsPerMillion(0), "free");
+});
+
+// ---------------------------------------------------------------------------
+// resolveDefaultModel
+// ---------------------------------------------------------------------------
+
+function resolveCircuit(
+  familyId: string,
+  uid: string,
+  available: boolean,
+): CatalogCircuit {
+  return {
+    circuit_uid: uid,
+    version_uid: `cv-${uid}`,
+    version_state: "RUNNING",
+    adaptor_uid: null,
+    zero_data_retention: true,
+    name: uid.replace(/^c-/, ""),
+    owner_username: "alice",
+    description: "",
+    family_id: familyId,
+    model_id: `${familyId}/alice/${uid.replace(/^c-/, "")}`,
+    weight: 1,
+    enabled: true,
+    pricing: null,
+    stats: null,
+    available,
+  };
+}
+
+function resolveTestCatalog(): Catalog {
+  return {
+    version: 1,
+    manifest_hash: "hash",
+    api_base: API,
+    generated_at: "2026-01-01T00:00:00Z",
+    expires_at: "2026-01-01T00:15:00Z",
+    families: [
+      {
+        id: "gpt-x",
+        name: "GPT X",
+        default: true,
+        circuits: [resolveCircuit("gpt-x", "c-gpt", true)],
+      },
+      {
+        id: "glm-5.3",
+        name: "GLM 5.3",
+        circuits: [resolveCircuit("glm-5.3", "c-glm", true)],
+      },
+      {
+        id: "dead",
+        name: "Dead",
+        circuits: [resolveCircuit("dead", "c-dead", false)],
+      },
+    ],
+  };
+}
+
+function configWith(defaultCircuit?: string): XrouterConfig {
+  return { version: 1, default_circuit: defaultCircuit };
+}
+
+test("resolveDefaultModel: unset falls back to the manifest default family", () => {
+  assert.equal(
+    resolveDefaultModel(configWith(undefined), resolveTestCatalog()),
+    "gpt-x",
+  );
+  // Explicitly cleared behaves like unset.
+  assert.equal(
+    resolveDefaultModel(configWith(), resolveTestCatalog()),
+    "gpt-x",
+  );
+});
+
+test("resolveDefaultModel: an available circuit UID pins that circuit", () => {
+  assert.equal(
+    resolveDefaultModel(configWith("c-glm"), resolveTestCatalog()),
+    "glm-5.3/alice/glm",
+  );
+});
+
+test("resolveDefaultModel: a family id auto-routes that family", () => {
+  // Even when it is not the manifest's default family.
+  assert.equal(
+    resolveDefaultModel(configWith("glm-5.3"), resolveTestCatalog()),
+    "glm-5.3",
+  );
+});
+
+test("resolveDefaultModel: unavailable circuit or unknown id falls back to the default family", () => {
+  // Breaker-tripped circuit: fall through rather than fail.
+  assert.equal(
+    resolveDefaultModel(configWith("c-dead"), resolveTestCatalog()),
+    "gpt-x",
+  );
+  // Neither a circuit UID nor a family id.
+  assert.equal(
+    resolveDefaultModel(configWith("nope"), resolveTestCatalog()),
+    "gpt-x",
+  );
 });

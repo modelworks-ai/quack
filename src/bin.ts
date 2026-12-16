@@ -20,10 +20,6 @@ import {
 } from "./auth.js";
 import { log } from "./log.js";
 import {
-  familyFastestLatency,
-  familyFastestSpeed,
-  familyPriceFloor,
-  familyZdrStatus,
   formatCircuitDescription,
   formatCreditsPerMillion,
   formatLatency,
@@ -31,13 +27,15 @@ import {
   loadCatalog,
 } from "./catalog.js";
 import {
+  BOOLEAN_CONFIG_KEYS,
   CONFIG_KEYS,
   CONFIG_KEY_NAMES,
+  parseBoolean,
   unknownKeyError,
   validateConfigValue,
 } from "./config_keys.js";
 import { listRunRecords, getRunRecord } from "./history.js";
-import { searchFamilies } from "./manifest.js";
+import { loadManifest, searchFamilies } from "./manifest.js";
 import {
   configPath,
   ensureProject,
@@ -57,20 +55,25 @@ import {
 } from "./ui/picker.js";
 import { withSpinner } from "./spinner.js";
 import { printBanner, printStepDone } from "./ui/banner.js";
-import { printTable, stripAnsi, type TableColumn } from "./ui/table.js";
+import { printFootnote, printTable, stripAnsi, type TableColumn } from "./ui/table.js";
 import { palette } from "./ui/color.js";
 import { confirm } from "./ui/confirm.js";
-import {
-  isJsonMode,
-  isQuietMode,
-  setGlobalFlags,
-} from "./ui/mode.js";
+import { isJsonMode, setGlobalFlags } from "./ui/mode.js";
 import {
   TOP_LEVEL_COMMANDS,
   scanGlobalArgv,
   suggestCommand,
 } from "./ui/suggest.js";
 import { registerWalletCommand, walletCheckStep } from "./wallet.js";
+import {
+  contextRoot,
+  findSession,
+  purgeSession,
+  readIndex,
+  readStats,
+  SessionStore,
+} from "./context/index.js";
+import type { Compartment } from "./context/index.js";
 import {
   getAgent,
   isAgentAvailable,
@@ -141,7 +144,13 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
   const state = readState();
   if (!force && state.onboarded_model && state.onboarded_agent && loadCredentials()) {
     const config = readConfig();
-    const model = config.default_circuit ?? "Auto Route";
+    let model = config.default_circuit ?? "Auto Route";
+    if (
+      config.default_circuit &&
+      loadManifest().families.some((f) => f.id === config.default_circuit)
+    ) {
+      model = `Auto Route — ${config.default_circuit}`;
+    }
     printStepDone("Log in to ModelWorks", "already connected");
     printStepDone(`Pick a default model — ${model}`);
     printStepDone(`Set the default agent — ${config.default_agent ?? "(none)"}`);
@@ -230,23 +239,19 @@ function familyRows(
   circuits: CatalogFamily["circuits"] = family.circuits,
 ): ModelRow[] {
   const rows: ModelRow[] = [];
-  const floor = familyPriceFloor(family);
-  const zdrStatus = familyZdrStatus(family);
-  const hasStats = circuits.some((c) => c.stats !== null);
-  const totalRuns = circuits.reduce(
-    (sum, c) =>
-      sum + (c.available && c.enabled ? (c.stats?.runs ?? 0) : 0),
-    0,
-  );
+  // Family rows carry only the name and family id: ZDR, pricing, and stats
+  // are circuit-level facts, so those cells stay blank.
   rows.push({
     model: family.name,
-    zdr: zdrStatus === "all" ? "yes" : zdrStatus === "some" ? "mixed" : "no",
-    inputPrice: floor ? formatCreditsPerMillion(floor.input) : "—",
-    outputPrice: floor ? formatCreditsPerMillion(floor.output) : "—",
-    runs: hasStats ? formatRuns(totalRuns) : "—",
-    latency: formatLatency(familyFastestLatency(family)),
-    speed: formatSpeed(familyFastestSpeed(family)),
-    circuitUid: "",
+    zdr: "",
+    inputPrice: "",
+    outputPrice: "",
+    runs: "",
+    latency: "",
+    speed: "",
+    // Family id, not a circuit uid: setting it auto-routes across this
+    // family's circuits with failover. Circuit rows below pin one circuit.
+    circuitUid: family.id,
     versionState: "",
   });
 
@@ -311,10 +316,11 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
  */
 const MODELS_TABLE_NOTES = [
   "Notes:",
-  "  [1] Family rows aggregate their circuits: price = cheapest available",
-  "      circuit, runs = summed, latency/speed = fastest.",
-  "  [2] ZDR: yes = zero data retention, no = data retained, mixed = varies",
-  "      by circuit.",
+  "  [1] ZDR: yes = zero data retention, no = data retained.",
+  "  [2] Uid column: family rows show the family id (auto-route across that",
+  "      family's circuits); circuit rows show the circuit uid (pin one",
+  "      circuit). ZDR, pricing, and stats are circuit-level, so family rows",
+  "      leave those columns blank.",
 ].join("\n");
 
 
@@ -422,7 +428,7 @@ async function cmdModelsSet(query?: string): Promise<void> {
     } else if (resolution.kind === "ambiguous") {
       if (process.stdin.isTTY !== true) {
         console.error(
-          `Query '${query}' matches ${resolution.matches.length} models; pass the exact circuit UID.`,
+          `Query '${query}' matches ${resolution.matches.length} models; pass the exact circuit UID or family id.`,
         );
         process.exit(1);
       }
@@ -460,10 +466,13 @@ async function cmdModelsSet(query?: string): Promise<void> {
       `Default model set to ${C.green}${picked.label}${C.reset} (${picked.circuitUid}).`,
     );
   }
-  // An explicit set counts as completing the wizard's model step.
+  // An explicit set counts as completing the wizard's model step. An
+  // auto-route pick pins the family id — the router then picks among
+  // that family's circuits (the default family's id equals the old
+  // unset/auto-route behavior).
   writeConfigEntry(
     "default_circuit",
-    picked.kind === "auto-route" ? undefined : picked.circuitUid!,
+    picked.kind === "auto-route" ? picked.familyId : picked.circuitUid!,
   );
 }
 
@@ -677,11 +686,9 @@ async function cmdAgentList(): Promise<void> {
     },
   ]);
 
-  if (!isQuietMode()) {
-    console.log(
-      "\nThese agents are built into xrouter. New agents appear automatically\nwhen you update xrouter.",
-    );
-  }
+  printFootnote(
+    "These agents are built into xrouter; new agents appear automatically when you update xrouter.",
+  );
 }
 
 async function cmdAgentDescribe(name: string): Promise<void> {
@@ -726,7 +733,12 @@ async function cmdAgentSet(name?: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /** Config keys `config set`/`unset` may write (everything but read-only). */
-type WritableConfigKey = "default_agent" | "default_circuit" | "routing_strategy" | "input_optimizer";
+type WritableConfigKey =
+  | "default_agent"
+  | "default_circuit"
+  | "routing_strategy"
+  | "input_optimizer"
+  | "zdr_only";
 
 /**
  * Write one config key — or remove it, when `value` is `undefined` — and
@@ -740,7 +752,10 @@ function writeConfigEntry(key: WritableConfigKey, value: string | undefined): vo
   if (value === undefined) {
     delete record[key];
   } else {
-    record[key] = value;
+    // Store booleans as real booleans, not the CLI's string form.
+    record[key] = BOOLEAN_CONFIG_KEYS.includes(key)
+      ? parseBoolean(value)
+      : value;
   }
   writeConfig(config);
 
@@ -777,7 +792,17 @@ function cmdConfigList(): void {
       header: "Value",
       values: CONFIG_KEY_NAMES.map((key) => {
         const stored = (config as unknown as Record<string, unknown>)[key];
-        if (stored !== undefined) return String(stored);
+        if (stored !== undefined) {
+          // A family id in default_circuit means auto-route within that
+          // family — flag it so it doesn't read as a circuit pin.
+          if (
+            key === "default_circuit" &&
+            loadManifest().families.some((f) => f.id === stored)
+          ) {
+            return `${stored} ${C.dim}(auto-route)${C.reset}`;
+          }
+          return String(stored);
+        }
         // Unset keys show what they *resolve* to, so the table is the
         // whole story: Auto Route for default_circuit, the schema
         // default for the enums, "(unset)" for the agent.
@@ -797,9 +822,7 @@ function cmdConfigList(): void {
       values: CONFIG_KEY_NAMES.map((key) => CONFIG_KEYS[key].description),
     },
   ]);
-  if (!isQuietMode()) {
-    console.log(`${C.dim}Config file: ${configPath()}${C.reset}`);
-  }
+  printFootnote(`Config file: ${configPath()}`);
 }
 
 /** `xrouter config get <key>` — bare effective value (gh style). */
@@ -817,7 +840,7 @@ function cmdConfigGet(key: string): void {
 }
 
 /** `xrouter config set <key> <value>` — validate, then write. */
-async function cmdConfigSet(key: string, value: string): Promise<void> {
+export async function cmdConfigSet(key: string, value: string): Promise<void> {
   const schemaError = validateConfigValue(key, value);
   if (schemaError) {
     console.error(schemaError);
@@ -838,8 +861,14 @@ async function cmdConfigSet(key: string, value: string): Promise<void> {
     const catalog = await withSpinner("Fetching model catalog…", () =>
       loadCatalog({ apiBase: effectiveApiBase(), token }),
     );
-    if (!buildModelCandidates(catalog).some((c) => c.circuitUid === value)) {
-      console.error(`'${value}' is not a circuit in the catalog.`);
+    // A circuit UID pins one circuit; a family id pins that family's
+    // router (auto-route with failover).
+    const isCircuit = buildModelCandidates(catalog).some(
+      (c) => c.circuitUid === value,
+    );
+    const isFamily = catalog.families.some((f) => f.id === value);
+    if (!isCircuit && !isFamily) {
+      console.error(`'${value}' is not a circuit or family in the catalog.`);
       console.error(
         "Pick one with `xrouter models set <model | family | circuit-uid>`.",
       );
@@ -1140,6 +1169,236 @@ async function cmdHistory(
 }
 
 // ---------------------------------------------------------------------------
+// context (router context optimizer)
+// ---------------------------------------------------------------------------
+
+/**
+ * `xrouter context list` — every shadow transcript session in the registry.
+ * Raw transcripts are kept forever (#3777); this is the read-only inventory.
+ */
+export async function cmdContextList(): Promise<void> {
+  const sessions = readIndex(xrouterDir());
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify(sessions, null, 2));
+    return;
+  }
+
+  if (sessions.length === 0) {
+    console.log(
+      "No context sessions. Sessions appear once the router context optimizer " +
+        "is enabled (`xrouter config set context_optimizer router`).",
+    );
+    return;
+  }
+
+  const rows = sessions.map((s) => ({
+    uid: `${C.dim}${s.session_uid}${C.reset}`,
+    model: s.model_id ?? "—",
+    messages: String(s.message_count),
+    compactedTo: s.compacted_upto > 0 ? String(s.compacted_upto) : "—",
+    state: s.mc_active ? `${C.yellow}mc-passthrough${C.reset}` : "optimizing",
+    lastActivity: s.last_activity,
+  }));
+
+  printTable([
+    { header: "Session Uid", values: rows.map((r) => r.uid) },
+    { header: "Model", values: rows.map((r) => r.model) },
+    { header: "Messages", values: rows.map((r) => r.messages) },
+    { header: "Compacted To", values: rows.map((r) => r.compactedTo) },
+    { header: "State", values: rows.map((r) => r.state) },
+    { header: "Last Activity", values: rows.map((r) => r.lastActivity) },
+  ]);
+}
+
+/**
+ * `xrouter context show <uid> [--turn <n>]` — one session's registry record
+ * plus its frozen compartments; `--turn` prints one turn's wire bookkeeping
+ * (agent-sent vs wire-sent hashes/tokens and compartment lineage). Raw
+ * messages are not dumped (use the JSONL files under the session directory,
+ * shown at the end of the output).
+ */
+export async function cmdContextShow(
+  uid: string,
+  opts: { turn?: number },
+): Promise<void> {
+  const record = findSession(xrouterDir(), uid);
+  if (!record) {
+    console.error(`Context session ${uid} not found.`);
+    console.error(`Registry location: ${contextRoot(xrouterDir())}`);
+    process.exit(1);
+  }
+
+  if (opts.turn !== undefined) {
+    const turns = SessionStore.readTurns(xrouterDir(), uid);
+    const rec = turns.find((t) => t.turn === opts.turn);
+    if (!rec) {
+      console.error(
+        `Session ${uid} has no turn ${opts.turn} (logged turns: ` +
+          `${turns.length === 0 ? "none" : `1–${turns[turns.length - 1].turn}`}).`,
+      );
+      process.exit(1);
+    }
+    if (isJsonMode()) {
+      console.log(JSON.stringify(rec, null, 2));
+      return;
+    }
+    console.log(`Turn ${rec.turn} — ${rec.at}`);
+    console.log(`Request Id      ${rec.request_id}`);
+    console.log(`Mode            ${rec.mode}`);
+    console.log(`Reason          ${rec.reason ?? "—"}`);
+    console.log(`Agent Tokens    ${rec.agent_tokens}`);
+    console.log(`Wire Tokens     ${rec.wire_tokens}`);
+    console.log(`Agent Body sha  ${C.dim}${rec.agent_body_sha}${C.reset}`);
+    console.log(`Wire Body sha   ${C.dim}${rec.wire_body_sha}${C.reset}`);
+    console.log(
+      `Cache Stable    ${rec.cache_stable === null ? "n/a (passthrough)" : rec.cache_stable}`,
+    );
+    if (rec.compartments.length > 0) {
+      console.log("Compartment lineage:");
+      const rows = rec.compartments.map((c) => ({
+        uid: `${C.dim}${c.uid}${C.reset}`,
+        tier: c.tier,
+        range: `${c.range[0]}–${c.range[1]}`,
+      }));
+      printTable([
+        { header: "Compartment", values: rows.map((r) => r.uid) },
+        { header: "Tier", values: rows.map((r) => r.tier) },
+        { header: "Seq Range", values: rows.map((r) => r.range) },
+      ]);
+    }
+    return;
+  }
+
+  const store = new SessionStore(xrouterDir(), record, true);
+  const compartments: readonly Compartment[] = store.frozenCompartments;
+
+  if (isJsonMode()) {
+    console.log(
+      JSON.stringify(
+        { session: store.sessionRecord, compartments },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log(`Session Uid  ${record.session_uid}`);
+  console.log(`Anchor Hash  ${record.anchor_hash}`);
+  console.log(`Model        ${record.model_id ?? "—"}`);
+  console.log(`Created      ${record.created_at}`);
+  console.log(`Last Active  ${record.last_activity}`);
+  console.log(`Messages     ${record.message_count} (raw retained verbatim)`);
+  console.log(
+    `Compacted    ${record.compacted_upto > 0 ? `seq ≤ ${record.compacted_upto}` : "not yet compacted"}`,
+  );
+  console.log(
+    `State        ${record.mc_active ? "magic-context passthrough" : "optimizing"}`,
+  );
+
+  if (compartments.length > 0) {
+    console.log("");
+    console.log("Frozen compartments (immutable, #3772):");
+    const rows = compartments.map((c) => ({
+      range: `${C.dim}${c.start_seq}–${c.end_seq}${C.reset}`,
+      episode: c.episode_type,
+      importance: String(c.importance),
+      createdTurn: String(c.created_turn),
+      createdAt: c.created_at,
+    }));
+    printTable([
+      { header: "Seq Range", values: rows.map((r) => r.range) },
+      { header: "Episode", values: rows.map((r) => r.episode) },
+      { header: "Importance", values: rows.map((r) => r.importance) },
+      { header: "Created Turn", values: rows.map((r) => r.createdTurn) },
+      { header: "Created At", values: rows.map((r) => r.createdAt) },
+    ]);
+  }
+
+  printFootnote(`Raw transcript: ${store.messagesPath}`);
+}
+
+/**
+ * `xrouter context stats` — the global cumulative ledger (#3788).
+ * Purging sessions never reduces these numbers.
+ */
+export async function cmdContextStats(): Promise<void> {
+  const stats = readStats(xrouterDir());
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify(stats, null, 2));
+    return;
+  }
+
+  console.log(`Turns Served          ${stats.turns}`);
+  console.log(
+    `Cache Stable Turns    ${stats.cache_stable_turns}` +
+      (stats.cache_busts > 0 ? ` (${stats.cache_busts} busts)` : ""),
+  );
+  console.log(`Agent Tokens          ${stats.agent_tokens}`);
+  console.log(`Wire Tokens           ${stats.wire_tokens}`);
+  console.log(
+    `Tokens Saved          ${stats.tokens_saved}` +
+      (stats.agent_tokens > 0
+        ? ` (${((stats.tokens_saved / stats.agent_tokens) * 100).toFixed(1)}%)`
+        : ""),
+  );
+  console.log(`Historian Calls       ${stats.historian_calls}`);
+  console.log(
+    `Historian Tokens      ${stats.historian_in_tokens} in / ${stats.historian_out_tokens} out`,
+  );
+  console.log(`Sessions Purged       ${stats.sessions_purged}`);
+  printFootnote(`Updated at ${stats.updated_at}`);
+}
+
+/**
+ * `xrouter context purge <uid>` — the only deletion path (#3777/#3836).
+ * Requires an explicit `--yes`; the global ledger survives (#3788).
+ */
+export async function cmdContextPurge(
+  target: string,
+  opts: { all?: boolean; yes?: boolean },
+): Promise<void> {
+  if (!opts.yes) {
+    console.error(
+      "Refusing to purge without --yes. Purging permanently deletes " +
+        "raw shadow transcripts and frozen compartments; the global " +
+        "stats ledger is kept. Re-run with --yes to confirm.",
+    );
+    process.exit(1);
+  }
+
+  if (opts.all) {
+    const sessions = readIndex(xrouterDir());
+    if (sessions.length === 0) {
+      console.log("No context sessions to purge.");
+      return;
+    }
+    let removed = 0;
+    let missing = 0;
+    for (const s of sessions) {
+      const result = purgeSession(xrouterDir(), s.session_uid);
+      removed += result.removed.length;
+      missing += result.missing.length;
+    }
+    console.log(
+      `Purged ${removed} context session(s)` +
+        (missing > 0 ? ` (${missing} already absent)` : "") +
+        ".",
+    );
+    return;
+  }
+
+  const result = purgeSession(xrouterDir(), target);
+  if (result.missing.includes(target)) {
+    console.error(`Context session ${target} not found — nothing purged.`);
+    process.exit(1);
+  }
+  console.log(`Purged context session ${target}.`);
+}
+
+// ---------------------------------------------------------------------------
 // Build the CLI
 // ---------------------------------------------------------------------------
 
@@ -1344,6 +1603,63 @@ function buildCli(): Command {
   // wallet group (balance / transactions / reload)
   registerWalletCommand(program);
 
+  // context group (router context optimizer: list / show / stats / purge)
+  const context = program
+    .command("context")
+    .description(
+      "Inspect router context-optimizer sessions (shadow transcripts, " +
+        "frozen compaction compartments, and the global stats ledger)",
+    );
+
+  context
+    .command("list")
+    .description("List all shadow-transcript sessions")
+    .action(async () => {
+      await cmdContextList();
+    });
+
+  context
+    .command("show <uid>")
+    .description("Show one session's record and frozen compartments")
+    .option(
+      "--turn <n>",
+      "Show one turn's wire bookkeeping instead (agent-sent vs wire-sent)",
+      (v: string) => Number.parseInt(v, 10),
+    )
+    .action(async (uid: string, opts: { turn?: number }) => {
+      await cmdContextShow(uid, opts);
+    });
+
+  context
+    .command("stats")
+    .description(
+      "Show the global cumulative ledger (survives session purges)",
+    )
+    .action(async () => {
+      await cmdContextStats();
+    });
+
+  context
+    .command("purge [uid]")
+    .description(
+      "Delete one session's raw transcript and compartments (requires --yes); " +
+        "pass --all to purge every session",
+    )
+    .option("--all", "Purge every context session")
+    .option(
+      "--yes",
+      "Confirm the purge (raw transcripts and compartments are deleted)",
+    )
+    .action(async (uid: string | undefined, opts: { all?: boolean; yes?: boolean }) => {
+      if (!opts.all && !uid) {
+        console.error(
+          "Provide a session uid, or --all to purge every session.",
+        );
+        process.exit(1);
+      }
+      await cmdContextPurge(opts.all ? "" : (uid as string), opts);
+    });
+
   // Bare `xrouter` — launch the default agent.
   program.action(async (opts) => {
     requireAuth();
@@ -1404,4 +1720,8 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+// The CLI runs only in a real invocation: tests import this module to
+// drive the exported handlers directly, behind XROUTER_SKIP_MAIN (#3847).
+if (!process.env.XROUTER_SKIP_MAIN) {
+  main();
+}
