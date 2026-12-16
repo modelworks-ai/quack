@@ -55,14 +55,10 @@ import {
 } from "./ui/picker.js";
 import { withSpinner } from "./spinner.js";
 import { printBanner, printStepDone } from "./ui/banner.js";
-import { printTable, stripAnsi, type TableColumn } from "./ui/table.js";
+import { printFootnote, printTable, stripAnsi, type TableColumn } from "./ui/table.js";
 import { palette } from "./ui/color.js";
 import { confirm } from "./ui/confirm.js";
-import {
-  isJsonMode,
-  isQuietMode,
-  setGlobalFlags,
-} from "./ui/mode.js";
+import { isJsonMode, setGlobalFlags } from "./ui/mode.js";
 import {
   TOP_LEVEL_COMMANDS,
   scanGlobalArgv,
@@ -690,11 +686,9 @@ async function cmdAgentList(): Promise<void> {
     },
   ]);
 
-  if (!isQuietMode()) {
-    console.log(
-      "\nThese agents are built into xrouter. New agents appear automatically\nwhen you update xrouter.",
-    );
-  }
+  printFootnote(
+    "These agents are built into xrouter; new agents appear automatically when you update xrouter.",
+  );
 }
 
 async function cmdAgentDescribe(name: string): Promise<void> {
@@ -828,9 +822,7 @@ function cmdConfigList(): void {
       values: CONFIG_KEY_NAMES.map((key) => CONFIG_KEYS[key].description),
     },
   ]);
-  if (!isQuietMode()) {
-    console.log(`${C.dim}Config file: ${configPath()}${C.reset}`);
-  }
+  printFootnote(`Config file: ${configPath()}`);
 }
 
 /** `xrouter config get <key>` — bare effective value (gh style). */
@@ -1324,8 +1316,7 @@ export async function cmdContextShow(
     ]);
   }
 
-  console.log("");
-  console.log(`${C.dim}Raw transcript: ${store.messagesPath}${C.reset}`);
+  printFootnote(`Raw transcript: ${store.messagesPath}`);
 }
 
 /**
@@ -1358,7 +1349,7 @@ export async function cmdContextStats(): Promise<void> {
     `Historian Tokens      ${stats.historian_in_tokens} in / ${stats.historian_out_tokens} out`,
   );
   console.log(`Sessions Purged       ${stats.sessions_purged}`);
-  console.log(`${C.dim}Updated at ${stats.updated_at}${C.reset}`);
+  printFootnote(`Updated at ${stats.updated_at}`);
 }
 
 /**
