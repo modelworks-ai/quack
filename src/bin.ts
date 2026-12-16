@@ -263,7 +263,7 @@ function familyRows(
     speed: formatSpeed(familyFastestSpeed(family)),
     // Family id, not a circuit uid: setting it auto-routes across this
     // family's circuits with failover. Circuit rows below pin one circuit.
-    circuitUid: `${family.id} (auto-route)`,
+    circuitUid: family.id,
     versionState: "",
   });
 
@@ -334,7 +334,7 @@ const MODELS_TABLE_NOTES = [
   "      by circuit.",
   "  [3] Uid column: family rows show the family id (auto-route across that",
   "      family's circuits); circuit rows show the circuit uid (pin one",
-  "      circuit). Set either with `xrouter models set <id>`.",
+  "      circuit).",
 ].join("\n");
 
 
