@@ -164,13 +164,19 @@ const notes = [
   "```",
 ].join("\n");
 
+// Notes go through a file, never a shell argument: the notes contain
+// markdown code fences (backticks), which a shell would treat as command
+// substitution when interpolated into a double-quoted argv string.
+const notesPath = path.join(outDir, "RELEASE_NOTES.md");
+fs.writeFileSync(notesPath, notes);
+
 execSync(
   [
     `gh release create "v${version}"`,
     `--repo ${GITHUB_REPO}`,
     `--target ${currentBranch}`,
     `--title "xrouter v${version}"`,
-    `--notes ${JSON.stringify(notes)}`,
+    `--notes-file "${notesPath}"`,
     `"${tarPath}"`,
     `"${shaPath}"`,
   ].join(" "),
