@@ -4,7 +4,7 @@
  *
  * Called by `install/install.sh` after the bash bootstrap has:
  *   1. Ensured Node 18+ is available (system or bundled at `~/.xrouter/node`)
- *   2. Downloaded and extracted the `@modelworks/xrouter` npm tarball to a temp dir
+ *   2. Downloaded and SHA256-verified the release tarball from GitHub Releases
  *
  * This script (from the extracted tarball's `dist/install.js`):
  *   1. Copies `dist/` to `~/.xrouter/dist`
@@ -268,7 +268,7 @@ elif [ -x "$XROUTER_HOME/node/node" ]; then
   NODE_BIN="$XROUTER_HOME/node/node"
 else
   echo "xrouter: Node 18+ not found. Reinstall:" >&2
-  echo "  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash" >&2
   exit 1
 fi
 exec "$NODE_BIN" "$XROUTER_HOME/dist/bin.js" "$@"
@@ -324,7 +324,7 @@ function printSummary(
     );
   }
   console.log("");
-  console.log(`  ${C.dim}Docs: https://github.com/modelworks-ai/quack${C.reset}`);
+  console.log(`  ${C.dim}Docs: https://github.com/modelworks-ai/xrouter${C.reset}`);
   console.log("");
 }
 

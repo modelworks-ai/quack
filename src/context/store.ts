@@ -8,7 +8,7 @@
  *   sessions/<uid>/turns.jsonl    — per-request wire bookkeeping
  *   sessions/<uid>/compartments.jsonl — frozen compact compartments
  *
- * No native dependencies: quack ships as a single-file esbuild bundle
+ * No native dependencies: xrouter ships as a single-file esbuild bundle
  * for Node ≥18, so there is deliberately no SQLite here. One proxy
  * process serves one session, so cross-process locking is not needed;
  * all mutation goes through the in-memory session object which is
