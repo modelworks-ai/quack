@@ -1694,7 +1694,17 @@ async function main(): Promise<void> {
   // primary action (launching the agent is interactive by design), and
   // would otherwise hang silently on the agent's TUI. Print the top-level
   // help instead — gh's bare-launch convention (stdout, exit 0).
-  if (scan.firstPositional === null && process.stdin.isTTY !== true) {
+  // Explicit --version/-v or --help/-h still work: scripts (CI, installer
+  // verification) must be able to ask for the version, so let Commander
+  // parse those rather than falling back to help.
+  const versionRequested = argv.includes("--version") || argv.includes("-v");
+  const helpRequested = argv.includes("--help") || argv.includes("-h");
+  if (
+    scan.firstPositional === null &&
+    process.stdin.isTTY !== true &&
+    !versionRequested &&
+    !helpRequested
+  ) {
     program.outputHelp();
     process.exit(0);
   }
