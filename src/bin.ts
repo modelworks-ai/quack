@@ -261,7 +261,9 @@ function familyRows(
     runs: hasStats ? formatRuns(totalRuns) : "—",
     latency: formatLatency(familyFastestLatency(family)),
     speed: formatSpeed(familyFastestSpeed(family)),
-    circuitUid: "",
+    // Family id, not a circuit uid: setting it auto-routes across this
+    // family's circuits with failover. Circuit rows below pin one circuit.
+    circuitUid: `${family.id} (auto-route)`,
     versionState: "",
   });
 
@@ -330,6 +332,9 @@ const MODELS_TABLE_NOTES = [
   "      circuit, runs = summed, latency/speed = fastest.",
   "  [2] ZDR: yes = zero data retention, no = data retained, mixed = varies",
   "      by circuit.",
+  "  [3] Uid column: family rows show the family id (auto-route across that",
+  "      family's circuits); circuit rows show the circuit uid (pin one",
+  "      circuit). Set either with `xrouter models set <id>`.",
 ].join("\n");
 
 
