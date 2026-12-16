@@ -37,7 +37,7 @@ import {
   validateConfigValue,
 } from "./config_keys.js";
 import { listRunRecords, getRunRecord } from "./history.js";
-import { searchFamilies } from "./manifest.js";
+import { loadManifest, searchFamilies } from "./manifest.js";
 import {
   configPath,
   ensureProject,
@@ -150,7 +150,13 @@ async function cmdInit(opts: { force?: boolean }): Promise<void> {
   const state = readState();
   if (!force && state.onboarded_model && state.onboarded_agent && loadCredentials()) {
     const config = readConfig();
-    const model = config.default_circuit ?? "Auto Route";
+    let model = config.default_circuit ?? "Auto Route";
+    if (
+      config.default_circuit &&
+      loadManifest().families.some((f) => f.id === config.default_circuit)
+    ) {
+      model = `Auto Route — ${config.default_circuit}`;
+    }
     printStepDone("Log in to ModelWorks", "already connected");
     printStepDone(`Pick a default model — ${model}`);
     printStepDone(`Set the default agent — ${config.default_agent ?? "(none)"}`);
@@ -431,7 +437,7 @@ async function cmdModelsSet(query?: string): Promise<void> {
     } else if (resolution.kind === "ambiguous") {
       if (process.stdin.isTTY !== true) {
         console.error(
-          `Query '${query}' matches ${resolution.matches.length} models; pass the exact circuit UID.`,
+          `Query '${query}' matches ${resolution.matches.length} models; pass the exact circuit UID or family id.`,
         );
         process.exit(1);
       }
@@ -469,10 +475,13 @@ async function cmdModelsSet(query?: string): Promise<void> {
       `Default model set to ${C.green}${picked.label}${C.reset} (${picked.circuitUid}).`,
     );
   }
-  // An explicit set counts as completing the wizard's model step.
+  // An explicit set counts as completing the wizard's model step. An
+  // auto-route pick pins the family id — the router then picks among
+  // that family's circuits (the default family's id equals the old
+  // unset/auto-route behavior).
   writeConfigEntry(
     "default_circuit",
-    picked.kind === "auto-route" ? undefined : picked.circuitUid!,
+    picked.kind === "auto-route" ? picked.familyId : picked.circuitUid!,
   );
 }
 
@@ -786,7 +795,17 @@ function cmdConfigList(): void {
       header: "Value",
       values: CONFIG_KEY_NAMES.map((key) => {
         const stored = (config as unknown as Record<string, unknown>)[key];
-        if (stored !== undefined) return String(stored);
+        if (stored !== undefined) {
+          // A family id in default_circuit means auto-route within that
+          // family — flag it so it doesn't read as a circuit pin.
+          if (
+            key === "default_circuit" &&
+            loadManifest().families.some((f) => f.id === stored)
+          ) {
+            return `${stored} ${C.dim}(auto-route)${C.reset}`;
+          }
+          return String(stored);
+        }
         // Unset keys show what they *resolve* to, so the table is the
         // whole story: Auto Route for default_circuit, the schema
         // default for the enums, "(unset)" for the agent.
@@ -826,7 +845,7 @@ function cmdConfigGet(key: string): void {
 }
 
 /** `xrouter config set <key> <value>` — validate, then write. */
-async function cmdConfigSet(key: string, value: string): Promise<void> {
+export async function cmdConfigSet(key: string, value: string): Promise<void> {
   const schemaError = validateConfigValue(key, value);
   if (schemaError) {
     console.error(schemaError);
@@ -847,8 +866,14 @@ async function cmdConfigSet(key: string, value: string): Promise<void> {
     const catalog = await withSpinner("Fetching model catalog…", () =>
       loadCatalog({ apiBase: effectiveApiBase(), token }),
     );
-    if (!buildModelCandidates(catalog).some((c) => c.circuitUid === value)) {
-      console.error(`'${value}' is not a circuit in the catalog.`);
+    // A circuit UID pins one circuit; a family id pins that family's
+    // router (auto-route with failover).
+    const isCircuit = buildModelCandidates(catalog).some(
+      (c) => c.circuitUid === value,
+    );
+    const isFamily = catalog.families.some((f) => f.id === value);
+    if (!isCircuit && !isFamily) {
+      console.error(`'${value}' is not a circuit or family in the catalog.`);
       console.error(
         "Pick one with `xrouter models set <model | family | circuit-uid>`.",
       );

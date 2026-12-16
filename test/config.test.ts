@@ -318,3 +318,136 @@ test("config round-trip: set default_circuit, then unset returns to Auto Route",
     cleanup();
   }
 });
+
+// ---------------------------------------------------------------------------
+// cmdConfigSet: default_circuit accepts a catalog family id (auto-route)
+// ---------------------------------------------------------------------------
+
+// bin.ts auto-runs main() on import, so import it behind XROUTER_SKIP_MAIN
+// (#3847) and drive the exported handler directly. xrouterDir()/getConfigDir()
+// resolve XDG_CONFIG_HOME at call time (#3860), so the temp config home
+// redirects credentials, catalog cache, and config writes.
+process.env.XROUTER_SKIP_MAIN = "1";
+const bin = await import("../src/bin.js");
+import { manifestHash } from "../src/catalog.js";
+import { loadManifest } from "../src/manifest.js";
+
+/** Seed credentials + a fresh catalog cache so cmdConfigSet never hits the network. */
+function seedConfigSetFixtures(dir: string, familyIds: string[]): void {
+  fs.writeFileSync(
+    path.join(dir, "credentials.json"),
+    JSON.stringify({
+      access_token: "tok",
+      refresh_token: "ref",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      token_type: "Bearer",
+      user_uid: "u-test",
+      api_base: "https://api.test",
+    }),
+  );
+  // The cache is accepted only when api_base + manifest_hash match what
+  // loadCatalog computes, so hash the real bundled manifest here.
+  fs.writeFileSync(
+    path.join(dir, "catalog-cache.json"),
+    JSON.stringify({
+      api_base: "https://api.test",
+      manifest_hash: manifestHash(loadManifest()),
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      families: familyIds.map((id) => ({
+        id,
+        name: id,
+        vendor: "test",
+        description: "",
+        default: id === "gpt-x",
+        circuits: [],
+      })),
+    }),
+  );
+}
+
+test("cmdConfigSet: default_circuit accepts a catalog family id", async () => {
+  const { dir, cleanup } = withXrouterConfigHome({ version: 1 });
+  try {
+    seedConfigSetFixtures(dir, ["gpt-x", "glm-5.3"]);
+    await bin.cmdConfigSet("default_circuit", "glm-5.3");
+    assert.equal(readConfig().default_circuit, "glm-5.3");
+  } finally {
+    cleanup();
+  }
+});
+
+test("cmdConfigSet: default_circuit still accepts a circuit uid", async () => {
+  const { dir, cleanup } = withXrouterConfigHome({ version: 1 });
+  try {
+    // Seed the cache with one family holding a single usable circuit so
+    // the circuit branch of the validation passes without the network.
+    fs.writeFileSync(path.join(dir, "credentials.json"), JSON.stringify({
+      access_token: "tok",
+      refresh_token: "ref",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      token_type: "Bearer",
+      user_uid: "u-test",
+      api_base: "https://api.test",
+    }));
+    fs.writeFileSync(path.join(dir, "catalog-cache.json"), JSON.stringify({
+      api_base: "https://api.test",
+      manifest_hash: manifestHash(loadManifest()),
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      families: [{
+        id: "gpt-x",
+        name: "GPT X",
+        vendor: "test",
+        description: "",
+        default: true,
+        circuits: [{
+          circuit_uid: "c-glm",
+          version_uid: "v-1",
+          version_state: "RUNNING",
+          adaptor_uid: "a-1",
+          zero_data_retention: false,
+          name: "glm",
+          owner_username: "alice",
+          description: "",
+          family_id: "gpt-x",
+          model_id: "gpt-x/alice/glm",
+          weight: 1,
+          enabled: true,
+          pricing: null,
+          stats: null,
+          available: true,
+        }],
+      }],
+    }));
+    await bin.cmdConfigSet("default_circuit", "c-glm");
+    assert.equal(readConfig().default_circuit, "c-glm");
+  } finally {
+    cleanup();
+  }
+});
+
+test("cmdConfigSet: default_circuit rejects a value that is neither circuit nor family", async () => {
+  const { dir, cleanup } = withXrouterConfigHome({ version: 1 });
+  const origExit = process.exit;
+  process.exit = ((code?: number) => {
+    throw new ExitError(code ?? 0);
+  }) as typeof process.exit;
+  try {
+    seedConfigSetFixtures(dir, ["gpt-x"]);
+    await assert.rejects(
+      () => bin.cmdConfigSet("default_circuit", "not-a-circuit-or-family"),
+      ExitError,
+    );
+    // Rejected before the write.
+    assert.equal(readConfig().default_circuit, undefined);
+  } finally {
+    process.exit = origExit;
+    cleanup();
+  }
+});
+
+/** Thrown by the stubbed process.exit so assertions can catch the exit code. */
+class ExitError extends Error {
+  constructor(readonly code: number) {
+    super(`process.exit(${code})`);
+  }
+}

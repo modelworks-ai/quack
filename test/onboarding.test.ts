@@ -212,7 +212,7 @@ test("runOnboarding: fresh run picks a model and sets opencode as the agent", as
   });
 });
 
-test("runOnboarding: auto-route pick clears default_circuit but still marks onboarded", async () => {
+test("runOnboarding: auto-route pick pins the family id, replacing a stale pin", async () => {
   await inConfigHome(async () => {
     // Simulate a stale pinned circuit from an earlier setup.
     const before = readConfig();
@@ -232,7 +232,9 @@ test("runOnboarding: auto-route pick clears default_circuit but still marks onbo
 
       const config = readConfig();
       assert.equal(config.default_agent, "opencode");
-      assert.equal(config.default_circuit, undefined); // cleared, not stale
+      // The wizard catalog's default family id — auto-route within
+      // that family, not a stale circuit pin.
+      assert.equal(config.default_circuit, "gpt-x");
       assert.equal(readState().onboarded_model, true);
     });
   });

@@ -28,7 +28,7 @@ import { palette } from "./color.js";
 
 /** One selectable row in the model picker. */
 export interface ModelCandidate {
-  /** `auto-route` rows pin nothing (family router); `circuit` rows pin a circuit. */
+  /** `auto-route` rows pin the family router; `circuit` rows pin one circuit. */
   kind: "auto-route" | "circuit";
   /** Family this row belongs to. */
   familyId: string;
@@ -46,20 +46,22 @@ export interface ModelCandidate {
 }
 
 /**
- * Build the flat candidate list for the model picker: the default
- * family's Auto Route row first (recommended), then every available
- * circuit grouped by family in catalog order.
+ * Build the flat candidate list for the model picker: each family's
+ * Auto Route row (the default family's first, recommended) followed by
+ * that family's available circuits, in catalog order.
  */
 export function buildModelCandidates(catalog: Catalog): ModelCandidate[] {
   const defaultFamily =
     catalog.families.find((f) => f.default) ?? catalog.families[0];
 
   const out: ModelCandidate[] = [];
-  if (defaultFamily) {
-    out.push(autoRouteCandidate(defaultFamily));
-  }
   for (const family of catalog.families) {
-    for (const circuit of family.circuits) {
+    const usable = family.circuits.filter((c) => c.available && c.enabled);
+    if (usable.length === 0) continue;
+    // One Auto Route row per family — picking it pins the family router
+    // (`default_circuit` accepts family ids too).
+    out.push(autoRouteCandidate(family, family === defaultFamily));
+    for (const circuit of usable) {
       if (!circuit.available || !circuit.enabled) continue;
       out.push({
         kind: "circuit",
@@ -82,7 +84,10 @@ export function buildModelCandidates(catalog: Catalog): ModelCandidate[] {
   return out;
 }
 
-function autoRouteCandidate(family: CatalogFamily): ModelCandidate {
+function autoRouteCandidate(
+  family: CatalogFamily,
+  recommended: boolean,
+): ModelCandidate {
   const floor = familyPriceFloor(family);
   const parts = [
     floor
@@ -105,7 +110,7 @@ function autoRouteCandidate(family: CatalogFamily): ModelCandidate {
     detail: parts.join(" · "),
     circuitUid: null,
     description: family.description ?? "",
-    recommended: true,
+    recommended,
   };
 }
 
@@ -187,8 +192,9 @@ export type ModelQueryResolution =
   | { kind: "none" };
 
 /**
- * Resolve a `models set <query>` argument: an exact circuit UID wins;
- * otherwise a unique fuzzy match wins; multiple matches are ambiguous.
+ * Resolve a `models set <query>` argument: an exact circuit UID or
+ * family id wins; otherwise a unique fuzzy match wins; multiple
+ * matches are ambiguous.
  */
 export function resolveModelQuery(
   candidates: ModelCandidate[],
@@ -199,6 +205,13 @@ export function resolveModelQuery(
 
   const exact = candidates.find((c) => c.circuitUid?.toLowerCase() === q);
   if (exact) return { kind: "unique", candidate: exact };
+
+  // A bare family id pins that family's auto-route (not its circuits,
+  // which score equally on the familyId field and would be ambiguous).
+  const exactFamily = candidates.find(
+    (c) => c.kind === "auto-route" && c.familyId.toLowerCase() === q,
+  );
+  if (exactFamily) return { kind: "unique", candidate: exactFamily };
 
   const matches = filterAndRankCandidates(candidates, q);
   if (matches.length === 1) return { kind: "unique", candidate: matches[0] };

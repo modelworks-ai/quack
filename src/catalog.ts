@@ -352,7 +352,10 @@ export function findCatalogFamily(
 /**
  * Resolve the model OpenCode should use for this project.
  *
- * - `default_circuit` set and available → its pinned model id.
+ * - `default_circuit` set to a circuit UID that's available → that
+ *   circuit's model id (pin, no auto-route).
+ * - `default_circuit` set to a family id → that family's router
+ *   (auto-route with failover, even when it's not the default family).
  * - otherwise → the manifest's default family router.
  */
 export function resolveDefaultModel(
@@ -363,6 +366,11 @@ export function resolveDefaultModel(
     const circuit = findCatalogCircuit(catalog, config.default_circuit);
     if (circuit?.available && circuit.enabled) {
       return circuit.model_id;
+    }
+    // Not a circuit UID — a family id pins that family's router.
+    const family = findCatalogFamily(catalog, config.default_circuit);
+    if (family) {
+      return family.id;
     }
   }
   const family =
