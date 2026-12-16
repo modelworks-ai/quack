@@ -172,6 +172,12 @@ export interface XrouterConfig {
    */
   routing_strategy?: RoutingStrategy;
   /**
+   * Only route to zero-data-retention circuits. Auto-route families
+   * drop their retaining circuits; a pinned non-ZDR circuit yields no
+   * targets. Defaults to `false`.
+   */
+  zdr_only?: boolean;
+  /**
    * Optimize request bodies before they are sent to the selected circuit.
    * Defaults to `none` (disabled).
    */

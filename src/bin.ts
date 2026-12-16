@@ -27,8 +27,10 @@ import {
   loadCatalog,
 } from "./catalog.js";
 import {
+  BOOLEAN_CONFIG_KEYS,
   CONFIG_KEYS,
   CONFIG_KEY_NAMES,
+  parseBoolean,
   unknownKeyError,
   validateConfigValue,
 } from "./config_keys.js";
@@ -737,7 +739,12 @@ async function cmdAgentSet(name?: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /** Config keys `config set`/`unset` may write (everything but read-only). */
-type WritableConfigKey = "default_agent" | "default_circuit" | "routing_strategy" | "input_optimizer";
+type WritableConfigKey =
+  | "default_agent"
+  | "default_circuit"
+  | "routing_strategy"
+  | "input_optimizer"
+  | "zdr_only";
 
 /**
  * Write one config key — or remove it, when `value` is `undefined` — and
@@ -751,7 +758,10 @@ function writeConfigEntry(key: WritableConfigKey, value: string | undefined): vo
   if (value === undefined) {
     delete record[key];
   } else {
-    record[key] = value;
+    // Store booleans as real booleans, not the CLI's string form.
+    record[key] = BOOLEAN_CONFIG_KEYS.includes(key)
+      ? parseBoolean(value)
+      : value;
   }
   writeConfig(config);
 

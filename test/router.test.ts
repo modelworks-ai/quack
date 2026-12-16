@@ -196,3 +196,65 @@ test("router: default override can be fastest for Auto Route", async () => {
   const plan = await router.resolve("modelworks/family");
   assert.equal(plan!.targets[0].circuit_uid, "c-fast");
 });
+
+// ---------------------------------------------------------------------------
+// zdr_only
+// ---------------------------------------------------------------------------
+
+function zdrCatalog(): Catalog {
+  const catalog = makeCatalog("cheapest");
+  catalog.families[0].circuits.push(
+    circuit({
+      circuit_uid: "c-zdr",
+      adaptor_uid: "ca-zdr",
+      model_id: "family/alice/zdr",
+      zero_data_retention: true,
+    }),
+  );
+  return catalog;
+}
+
+test("router: zdr_only drops retaining circuits from a family auto-route", async () => {
+  const router = new CatalogRouter(zdrCatalog(), undefined, true);
+  const plan = await router.resolve("family");
+  assert.deepEqual(
+    plan!.targets.map((t) => t.circuit_uid),
+    ["c-zdr"],
+  );
+});
+
+test("router: zdr_only off keeps retaining circuits in a family auto-route", async () => {
+  const router = new CatalogRouter(zdrCatalog());
+  const plan = await router.resolve("family");
+  assert.equal(plan!.targets.length, 3);
+});
+
+test("router: zdr_only family with no ZDR circuits yields no targets", async () => {
+  const router = new CatalogRouter(makeCatalog("cheapest"), undefined, true);
+  const plan = await router.resolve("family");
+  assert.ok(plan);
+  assert.equal(plan!.targets.length, 0);
+});
+
+test("router: zdr_only pins dead-end on a retaining circuit", async () => {
+  const router = new CatalogRouter(zdrCatalog(), undefined, true);
+  const plan = await router.resolve("family/alice/fast");
+  assert.ok(plan);
+  assert.equal(plan!.targets.length, 0);
+});
+
+test("router: zdr_only pin still resolves a ZDR circuit", async () => {
+  const router = new CatalogRouter(zdrCatalog(), undefined, true);
+  const plan = await router.resolve("family/alice/zdr");
+  assert.ok(plan);
+  assert.deepEqual(
+    plan!.targets.map((t) => t.circuit_uid),
+    ["c-zdr"],
+  );
+});
+
+test("router: zdr_only false behaves like unset", async () => {
+  const router = new CatalogRouter(makeCatalog("cheapest"), undefined, false);
+  const plan = await router.resolve("family");
+  assert.equal(plan!.targets.length, 2);
+});

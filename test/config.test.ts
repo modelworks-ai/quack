@@ -113,6 +113,7 @@ test("CONFIG_KEYS: every key is listed in CONFIG_KEY_NAMES, version read-only", 
     "default_agent",
     "default_circuit",
     "routing_strategy",
+    "zdr_only",
     "input_optimizer",
     "context_optimizer",
     "historian_model",
@@ -121,6 +122,7 @@ test("CONFIG_KEYS: every key is listed in CONFIG_KEY_NAMES, version read-only", 
   ]);
   assert.equal(CONFIG_KEYS.version.readonly, true);
   assert.equal(CONFIG_KEYS.routing_strategy.default, "fastest");
+  assert.equal(CONFIG_KEYS.zdr_only.default, "false");
   assert.equal(CONFIG_KEYS.input_optimizer.default, "none");
   assert.equal(CONFIG_KEYS.context_optimizer.default, "none");
   assert.equal(CONFIG_KEYS.context_recency_tokens.default, "24000");
@@ -451,3 +453,65 @@ class ExitError extends Error {
     super(`process.exit(${code})`);
   }
 }
+
+// ---------------------------------------------------------------------------
+// zdr_only (boolean key)
+// ---------------------------------------------------------------------------
+
+test("validateConfigValue: zdr_only accepts true/false, case-insensitive", () => {
+  assert.equal(validateConfigValue("zdr_only", "true"), null);
+  assert.equal(validateConfigValue("zdr_only", "false"), null);
+  assert.equal(validateConfigValue("zdr_only", "TRUE"), null);
+  const err = validateConfigValue("zdr_only", "yes");
+  assert.ok(err);
+  assert.match(err, /'yes' is not a valid zdr_only value \(true or false\)/);
+});
+
+test("normalizeConfig: zdr_only booleans pass through, strings canonicalize, junk throws", () => {
+  const { config } = normalizeConfig({ version: 1, zdr_only: true });
+  assert.equal(config.zdr_only, true);
+
+  const { config: strConfig } = normalizeConfig({ version: 1, zdr_only: "false" } as never);
+  assert.equal(strConfig.zdr_only, false);
+
+  assert.throws(
+    () => normalizeConfig({ version: 1, zdr_only: "maybe" } as never),
+    /'maybe' is not a valid zdr_only value \(true or false\)[\s\S]*\(in config\.json\)/,
+  );
+  assert.throws(
+    () => normalizeConfig({ version: 1, zdr_only: 1 } as never),
+    /not a valid zdr_only value[\s\S]*\(in config\.json\)/,
+  );
+});
+
+test("cmdConfigSet: zdr_only true stores a real boolean; unset removes it", async () => {
+  const { cleanup } = withXrouterConfigHome({ version: 1 });
+  try {
+    await bin.cmdConfigSet("zdr_only", "true");
+    assert.equal(readConfig().zdr_only, true);
+    // The file holds a JSON boolean, not the string "true".
+    const raw = JSON.parse(fs.readFileSync(configPath(), "utf8")) as Record<string, unknown>;
+    assert.equal(raw.zdr_only, true);
+    assert.equal(typeof raw.zdr_only, "boolean");
+
+    await bin.cmdConfigSet("zdr_only", "false");
+    assert.equal(readConfig().zdr_only, false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("cmdConfigSet: zdr_only rejects a non-boolean value before writing", async () => {
+  const { cleanup } = withXrouterConfigHome({ version: 1 });
+  const origExit = process.exit;
+  process.exit = ((code?: number) => {
+    throw new ExitError(code ?? 0);
+  }) as typeof process.exit;
+  try {
+    await assert.rejects(() => bin.cmdConfigSet("zdr_only", "1"), ExitError);
+    assert.equal(readConfig().zdr_only, undefined);
+  } finally {
+    process.exit = origExit;
+    cleanup();
+  }
+});

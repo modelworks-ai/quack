@@ -321,10 +321,27 @@ export async function runOpenCodeSession(
     process.stderr.write(`[xrouter] debug log: ${debugPath}\n`);
   }
 
+  const zdrOnly = ctx.config.zdr_only === true;
   const router = new CatalogRouter(
     ctx.catalog,
     ctx.config.routing_strategy ?? "fastest",
+    zdrOnly,
   );
+  if (zdrOnly) {
+    // zdr_only guarantees privacy at the cost of availability: warn
+    // at launch when a family's entire circuit set retains data, so
+    // requests to it will dead-end instead of failing silently.
+    for (const family of ctx.catalog.families) {
+      const routable = family.circuits.filter(
+        (c) => c.available && c.enabled && c.adaptor_uid,
+      );
+      if (routable.length > 0 && !routable.some((c) => c.zero_data_retention)) {
+        process.stderr.write(
+          `[xrouter] zdr_only: family '${family.id}' has no zero-data-retention circuits — its requests will fail.\n`,
+        );
+      }
+    }
+  }
   const optimizer = createInputOptimizer(ctx.config.input_optimizer);
   const runLookup = buildRunCircuitLookup(ctx.catalog);
 

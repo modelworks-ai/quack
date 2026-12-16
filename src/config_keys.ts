@@ -39,6 +39,9 @@ export const INTEGER_CONFIG_KEYS: readonly string[] = [
   "context_compact_threshold",
 ];
 
+/** Boolean config keys: `config set` accepts only `true`/`false`. */
+export const BOOLEAN_CONFIG_KEYS: readonly string[] = ["zdr_only"];
+
 /** Default `context_recency_tokens` (tokens always served verbatim). */
 export const DEFAULT_CONTEXT_RECENCY_TOKENS = 24000;
 
@@ -83,6 +86,10 @@ export const CONFIG_KEYS: Record<string, ConfigKeyInfo> = {
     default: "fastest",
     description: "How circuits are picked: " + ROUTING_STRATEGIES.join(", "),
   },
+  zdr_only: {
+    default: "false",
+    description: "Only route to zero-data-retention circuits (true/false)",
+  },
   input_optimizer: {
     default: "none",
     description: "Prompt trimming before send: " + INPUT_OPTIMIZERS.join(", "),
@@ -120,6 +127,14 @@ export function unknownKeyError(key: string): string {
   if (suggestion) lines.push(`Did you mean '${suggestion}'?`);
   lines.push("Run `xrouter config list` to see the available keys.");
   return lines.join(" ");
+}
+
+/**
+ * Parse a boolean config value (`true`/`false`, case-insensitive) to its
+ * canonical form. Input is expected to be pre-validated.
+ */
+export function parseBoolean(value: string): boolean {
+  return value.toLowerCase() === "true";
 }
 
 /**
@@ -162,6 +177,11 @@ export function validateConfigValue(key: string, value: string): string | null {
   }
   if (INTEGER_CONFIG_KEYS.includes(key)) {
     return validatePositiveInteger(value, key);
+  }
+  if (BOOLEAN_CONFIG_KEYS.includes(key)) {
+    if (!["true", "false"].includes(value.toLowerCase())) {
+      return `'${value}' is not a valid ${key} value (true or false).`;
+    }
   }
   return null;
 }
@@ -220,6 +240,21 @@ export function normalizeConfig(raw: XrouterConfig): NormalizedConfig {
         ? validatePositiveInteger(String(raw), key)
         : `'${String(raw)}' is not a valid ${key} value (positive integer required).`;
     if (err) throw new Error(`${err} (in config.json)`);
+  }
+  for (const key of BOOLEAN_CONFIG_KEYS) {
+    const raw = (config as unknown as Record<string, unknown>)[key];
+    if (raw === undefined) continue;
+    // Hand-edited files may hold "true"/"false" strings — canonicalize
+    // them to booleans rather than rejecting the file.
+    if (raw === "true" || raw === "false") {
+      (config as unknown as Record<string, unknown>)[key] = parseBoolean(raw);
+      continue;
+    }
+    if (typeof raw !== "boolean") {
+      throw new Error(
+        `'${String(raw)}' is not a valid ${key} value (true or false). (in config.json)`,
+      );
+    }
   }
 
   return { config, warnings };

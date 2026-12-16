@@ -26,12 +26,18 @@ const BREAKER_COOLDOWN_MS = 5 * 60 * 1000;
 export class CatalogRouter implements ProxyRouter {
   private readonly catalog: Catalog;
   private readonly strategyOverride?: RoutingStrategy;
+  private readonly zdrOnly: boolean;
   private readonly breakers = new Map<string, BreakerState>();
   private readonly roundRobin = new Map<string, number>();
 
-  constructor(catalog: Catalog, strategyOverride?: RoutingStrategy) {
+  constructor(
+    catalog: Catalog,
+    strategyOverride?: RoutingStrategy,
+    zdrOnly?: boolean,
+  ) {
     this.catalog = catalog;
     this.strategyOverride = strategyOverride;
+    this.zdrOnly = zdrOnly ?? false;
   }
 
   async resolve(model: string): Promise<ProxyRoutePlan | null> {
@@ -47,7 +53,11 @@ export class CatalogRouter implements ProxyRouter {
     for (const fam of this.catalog.families) {
       const circuit = fam.circuits.find((c) => c.model_id === key);
       if (circuit) {
-        const usable = circuit.available && circuit.enabled && circuit.adaptor_uid;
+        const usable =
+          circuit.available &&
+          circuit.enabled &&
+          circuit.adaptor_uid &&
+          (!this.zdrOnly || circuit.zero_data_retention);
         return {
           model: key,
           targets: usable ? [toTarget(circuit)] : [],
@@ -87,7 +97,11 @@ export class CatalogRouter implements ProxyRouter {
     strategy: RoutingStrategy,
   ): CatalogCircuit[] {
     const usable = family.circuits.filter(
-      (c) => c.available && c.enabled && c.adaptor_uid !== null,
+      (c) =>
+        c.available &&
+        c.enabled &&
+        c.adaptor_uid !== null &&
+        (!this.zdrOnly || c.zero_data_retention),
     );
     if (usable.length === 0) return [];
 
