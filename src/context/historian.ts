@@ -173,6 +173,47 @@ function resolveModelText(payload: unknown): string | null {
   return typeof content === "string" ? content : null;
 }
 
+/**
+ * Accumulate a streaming adaptor response (NDJSON `application/stream+json`
+ * or SSE `text/event-stream`) into a single chat-completion envelope so
+ * `resolveModelText` / `resolveUsage` work on it unchanged.
+ *
+ * Live adaptors stream even for `stream:false` requests: the non-SSE branch
+ * forwards upstream chunks as NDJSON lines, the SSE branch wraps them in
+ * `data:` frames. There is no single-JSON response shape from a live adaptor.
+ */
+function accumulateStreamChunks(raw: string): unknown {
+  let text = "";
+  let message: string | null = null;
+  let usage: unknown = null;
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const jsonText = trimmed.startsWith("data:")
+      ? trimmed.slice(5).trim()
+      : trimmed;
+    if (!jsonText || jsonText === "[DONE]") continue;
+    let chunk: unknown;
+    try {
+      chunk = JSON.parse(jsonText);
+    } catch {
+      continue; // keep-alive comment, partial frame, or stray text
+    }
+    const choice = (chunk as { choices?: unknown[] } | null)?.choices?.[0] as
+      | { delta?: { content?: unknown }; message?: { content?: unknown } }
+      | undefined;
+    const deltaContent = choice?.delta?.content;
+    if (typeof deltaContent === "string") text += deltaContent;
+    const messageContent = choice?.message?.content;
+    if (typeof messageContent === "string") message = messageContent;
+    const chunkUsage = (chunk as { usage?: unknown } | null)?.usage;
+    if (chunkUsage !== null && typeof chunkUsage === "object") usage = chunkUsage;
+  }
+  // Non-delta (message-style) adaptors emit the full text in one frame.
+  if (!text && message !== null) text = message;
+  return { choices: [{ message: { content: text } }], usage: usage ?? undefined };
+}
+
 /** Extract usage numbers from a circuit adaptor response, if present. */
 function resolveUsage(payload: unknown): { inTokens: number; outTokens: number } {
   let obj: unknown = payload;
@@ -380,7 +421,14 @@ export async function runHistorian(
       return { ran: false, reason: "upstream-error", detail };
     }
 
-    const payload: unknown = await response.json();
+    // Live adaptors stream even for `stream:false` (NDJSON or SSE frames);
+    // only mocked/test servers answer with a single JSON envelope.
+    const contentType = response.headers.get("content-type") ?? "";
+    const isStream =
+      contentType.includes("stream+json") || contentType.includes("event-stream");
+    const payload: unknown = isStream
+      ? accumulateStreamChunks(await response.text())
+      : await response.json();
     const text = resolveModelText(payload);
     if (!text) {
       log?.("historian: could not resolve model text from adaptor response");
