@@ -30,6 +30,33 @@ export const ROUTING_STRATEGIES: readonly string[] = [
 /** Valid `input_optimizer` values. */
 export const INPUT_OPTIMIZERS: readonly string[] = ["none", "llmtrim"];
 
+/** Valid `context_optimizer` values. */
+export const CONTEXT_OPTIMIZERS: readonly string[] = ["none", "router"];
+
+/** Integer config keys: `config set` and normalize both require a number. */
+export const INTEGER_CONFIG_KEYS: readonly string[] = [
+  "context_recency_tokens",
+  "context_compact_threshold",
+];
+
+/** Default `context_recency_tokens` (tokens always served verbatim). */
+export const DEFAULT_CONTEXT_RECENCY_TOKENS = 24000;
+
+/** Default `context_compact_threshold` (historian trigger point). */
+export const DEFAULT_CONTEXT_COMPACT_THRESHOLD = 16000;
+
+/** Validate a positive-integer config value. `null` = ok, else error text. */
+export function validatePositiveInteger(
+  value: string,
+  key: string,
+): string | null {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) {
+    return `'${value}' is not a valid ${key} value (positive integer required).`;
+  }
+  return null;
+}
+
 /** Describes one `config.json` key. */
 export interface ConfigKeyInfo {
   /** `true` when `config set` refuses the key (schema-managed). */
@@ -59,6 +86,24 @@ export const CONFIG_KEYS: Record<string, ConfigKeyInfo> = {
   input_optimizer: {
     default: "none",
     description: "Prompt trimming before send: " + INPUT_OPTIMIZERS.join(", "),
+  },
+  context_optimizer: {
+    default: "none",
+    description:
+      "Shadow-transcript context optimizer (frozen compaction): " +
+      CONTEXT_OPTIMIZERS.join(", "),
+  },
+  historian_model: {
+    description:
+      "Circuit UID the context optimizer's historian calls route to",
+  },
+  context_recency_tokens: {
+    default: String(DEFAULT_CONTEXT_RECENCY_TOKENS),
+    description: "Tokens always served verbatim by the context optimizer",
+  },
+  context_compact_threshold: {
+    default: String(DEFAULT_CONTEXT_COMPACT_THRESHOLD),
+    description: "Uncompacted-token threshold that triggers a historian run",
   },
 };
 
@@ -112,6 +157,12 @@ export function validateConfigValue(key: string, value: string): string | null {
   if (key === "input_optimizer") {
     return validateEnum(value, INPUT_OPTIMIZERS, "input optimizer");
   }
+  if (key === "context_optimizer") {
+    return validateEnum(value, CONTEXT_OPTIMIZERS, "context optimizer");
+  }
+  if (INTEGER_CONFIG_KEYS.includes(key)) {
+    return validatePositiveInteger(value, key);
+  }
   return null;
 }
 
@@ -150,6 +201,24 @@ export function normalizeConfig(raw: XrouterConfig): NormalizedConfig {
   const optimizer = config.input_optimizer as string | undefined;
   if (optimizer !== undefined) {
     const err = validateEnum(optimizer, INPUT_OPTIMIZERS, "input optimizer");
+    if (err) throw new Error(`${err} (in config.json)`);
+  }
+  const contextOptimizer = config.context_optimizer as string | undefined;
+  if (contextOptimizer !== undefined) {
+    const err = validateEnum(
+      contextOptimizer,
+      CONTEXT_OPTIMIZERS,
+      "context optimizer",
+    );
+    if (err) throw new Error(`${err} (in config.json)`);
+  }
+  for (const key of INTEGER_CONFIG_KEYS) {
+    const raw = (config as unknown as Record<string, unknown>)[key];
+    if (raw === undefined) continue;
+    const err =
+      typeof raw === "number"
+        ? validatePositiveInteger(String(raw), key)
+        : `'${String(raw)}' is not a valid ${key} value (positive integer required).`;
     if (err) throw new Error(`${err} (in config.json)`);
   }
 

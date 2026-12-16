@@ -72,6 +72,15 @@ import {
 } from "./ui/suggest.js";
 import { registerWalletCommand, walletCheckStep } from "./wallet.js";
 import {
+  contextRoot,
+  findSession,
+  purgeSession,
+  readIndex,
+  readStats,
+  SessionStore,
+} from "./context/index.js";
+import type { Compartment } from "./context/index.js";
+import {
   getAgent,
   isAgentAvailable,
   isInteractive,
@@ -1140,6 +1149,237 @@ async function cmdHistory(
 }
 
 // ---------------------------------------------------------------------------
+// context (router context optimizer)
+// ---------------------------------------------------------------------------
+
+/**
+ * `xrouter context list` — every shadow transcript session in the registry.
+ * Raw transcripts are kept forever (#3777); this is the read-only inventory.
+ */
+export async function cmdContextList(): Promise<void> {
+  const sessions = readIndex(xrouterDir());
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify(sessions, null, 2));
+    return;
+  }
+
+  if (sessions.length === 0) {
+    console.log(
+      "No context sessions. Sessions appear once the router context optimizer " +
+        "is enabled (`xrouter config set context_optimizer router`).",
+    );
+    return;
+  }
+
+  const rows = sessions.map((s) => ({
+    uid: `${C.dim}${s.session_uid}${C.reset}`,
+    model: s.model_id ?? "—",
+    messages: String(s.message_count),
+    compactedTo: s.compacted_upto > 0 ? String(s.compacted_upto) : "—",
+    state: s.mc_active ? `${C.yellow}mc-passthrough${C.reset}` : "optimizing",
+    lastActivity: s.last_activity,
+  }));
+
+  printTable([
+    { header: "Session Uid", values: rows.map((r) => r.uid) },
+    { header: "Model", values: rows.map((r) => r.model) },
+    { header: "Messages", values: rows.map((r) => r.messages) },
+    { header: "Compacted To", values: rows.map((r) => r.compactedTo) },
+    { header: "State", values: rows.map((r) => r.state) },
+    { header: "Last Activity", values: rows.map((r) => r.lastActivity) },
+  ]);
+}
+
+/**
+ * `xrouter context show <uid> [--turn <n>]` — one session's registry record
+ * plus its frozen compartments; `--turn` prints one turn's wire bookkeeping
+ * (agent-sent vs wire-sent hashes/tokens and compartment lineage). Raw
+ * messages are not dumped (use the JSONL files under the session directory,
+ * shown at the end of the output).
+ */
+export async function cmdContextShow(
+  uid: string,
+  opts: { turn?: number },
+): Promise<void> {
+  const record = findSession(xrouterDir(), uid);
+  if (!record) {
+    console.error(`Context session ${uid} not found.`);
+    console.error(`Registry location: ${contextRoot(xrouterDir())}`);
+    process.exit(1);
+  }
+
+  if (opts.turn !== undefined) {
+    const turns = SessionStore.readTurns(xrouterDir(), uid);
+    const rec = turns.find((t) => t.turn === opts.turn);
+    if (!rec) {
+      console.error(
+        `Session ${uid} has no turn ${opts.turn} (logged turns: ` +
+          `${turns.length === 0 ? "none" : `1–${turns[turns.length - 1].turn}`}).`,
+      );
+      process.exit(1);
+    }
+    if (isJsonMode()) {
+      console.log(JSON.stringify(rec, null, 2));
+      return;
+    }
+    console.log(`Turn ${rec.turn} — ${rec.at}`);
+    console.log(`Request Id      ${rec.request_id}`);
+    console.log(`Mode            ${rec.mode}`);
+    console.log(`Reason          ${rec.reason ?? "—"}`);
+    console.log(`Agent Tokens    ${rec.agent_tokens}`);
+    console.log(`Wire Tokens     ${rec.wire_tokens}`);
+    console.log(`Agent Body sha  ${C.dim}${rec.agent_body_sha}${C.reset}`);
+    console.log(`Wire Body sha   ${C.dim}${rec.wire_body_sha}${C.reset}`);
+    console.log(
+      `Cache Stable    ${rec.cache_stable === null ? "n/a (passthrough)" : rec.cache_stable}`,
+    );
+    if (rec.compartments.length > 0) {
+      console.log("Compartment lineage:");
+      const rows = rec.compartments.map((c) => ({
+        uid: `${C.dim}${c.uid}${C.reset}`,
+        tier: c.tier,
+        range: `${c.range[0]}–${c.range[1]}`,
+      }));
+      printTable([
+        { header: "Compartment", values: rows.map((r) => r.uid) },
+        { header: "Tier", values: rows.map((r) => r.tier) },
+        { header: "Seq Range", values: rows.map((r) => r.range) },
+      ]);
+    }
+    return;
+  }
+
+  const store = new SessionStore(xrouterDir(), record, true);
+  const compartments: readonly Compartment[] = store.frozenCompartments;
+
+  if (isJsonMode()) {
+    console.log(
+      JSON.stringify(
+        { session: store.sessionRecord, compartments },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log(`Session Uid  ${record.session_uid}`);
+  console.log(`Anchor Hash  ${record.anchor_hash}`);
+  console.log(`Model        ${record.model_id ?? "—"}`);
+  console.log(`Created      ${record.created_at}`);
+  console.log(`Last Active  ${record.last_activity}`);
+  console.log(`Messages     ${record.message_count} (raw retained verbatim)`);
+  console.log(
+    `Compacted    ${record.compacted_upto > 0 ? `seq ≤ ${record.compacted_upto}` : "not yet compacted"}`,
+  );
+  console.log(
+    `State        ${record.mc_active ? "magic-context passthrough" : "optimizing"}`,
+  );
+
+  if (compartments.length > 0) {
+    console.log("");
+    console.log("Frozen compartments (immutable, #3772):");
+    const rows = compartments.map((c) => ({
+      range: `${C.dim}${c.start_seq}–${c.end_seq}${C.reset}`,
+      episode: c.episode_type,
+      importance: String(c.importance),
+      createdTurn: String(c.created_turn),
+      createdAt: c.created_at,
+    }));
+    printTable([
+      { header: "Seq Range", values: rows.map((r) => r.range) },
+      { header: "Episode", values: rows.map((r) => r.episode) },
+      { header: "Importance", values: rows.map((r) => r.importance) },
+      { header: "Created Turn", values: rows.map((r) => r.createdTurn) },
+      { header: "Created At", values: rows.map((r) => r.createdAt) },
+    ]);
+  }
+
+  console.log("");
+  console.log(`${C.dim}Raw transcript: ${store.messagesPath}${C.reset}`);
+}
+
+/**
+ * `xrouter context stats` — the global cumulative ledger (#3788).
+ * Purging sessions never reduces these numbers.
+ */
+export async function cmdContextStats(): Promise<void> {
+  const stats = readStats(xrouterDir());
+
+  if (isJsonMode()) {
+    console.log(JSON.stringify(stats, null, 2));
+    return;
+  }
+
+  console.log(`Turns Served          ${stats.turns}`);
+  console.log(
+    `Cache Stable Turns    ${stats.cache_stable_turns}` +
+      (stats.cache_busts > 0 ? ` (${stats.cache_busts} busts)` : ""),
+  );
+  console.log(`Agent Tokens          ${stats.agent_tokens}`);
+  console.log(`Wire Tokens           ${stats.wire_tokens}`);
+  console.log(
+    `Tokens Saved          ${stats.tokens_saved}` +
+      (stats.agent_tokens > 0
+        ? ` (${((stats.tokens_saved / stats.agent_tokens) * 100).toFixed(1)}%)`
+        : ""),
+  );
+  console.log(`Historian Calls       ${stats.historian_calls}`);
+  console.log(
+    `Historian Tokens      ${stats.historian_in_tokens} in / ${stats.historian_out_tokens} out`,
+  );
+  console.log(`Sessions Purged       ${stats.sessions_purged}`);
+  console.log(`${C.dim}Updated at ${stats.updated_at}${C.reset}`);
+}
+
+/**
+ * `xrouter context purge <uid>` — the only deletion path (#3777/#3836).
+ * Requires an explicit `--yes`; the global ledger survives (#3788).
+ */
+export async function cmdContextPurge(
+  target: string,
+  opts: { all?: boolean; yes?: boolean },
+): Promise<void> {
+  if (!opts.yes) {
+    console.error(
+      "Refusing to purge without --yes. Purging permanently deletes " +
+        "raw shadow transcripts and frozen compartments; the global " +
+        "stats ledger is kept. Re-run with --yes to confirm.",
+    );
+    process.exit(1);
+  }
+
+  if (opts.all) {
+    const sessions = readIndex(xrouterDir());
+    if (sessions.length === 0) {
+      console.log("No context sessions to purge.");
+      return;
+    }
+    let removed = 0;
+    let missing = 0;
+    for (const s of sessions) {
+      const result = purgeSession(xrouterDir(), s.session_uid);
+      removed += result.removed.length;
+      missing += result.missing.length;
+    }
+    console.log(
+      `Purged ${removed} context session(s)` +
+        (missing > 0 ? ` (${missing} already absent)` : "") +
+        ".",
+    );
+    return;
+  }
+
+  const result = purgeSession(xrouterDir(), target);
+  if (result.missing.includes(target)) {
+    console.error(`Context session ${target} not found — nothing purged.`);
+    process.exit(1);
+  }
+  console.log(`Purged context session ${target}.`);
+}
+
+// ---------------------------------------------------------------------------
 // Build the CLI
 // ---------------------------------------------------------------------------
 
@@ -1344,6 +1584,63 @@ function buildCli(): Command {
   // wallet group (balance / transactions / reload)
   registerWalletCommand(program);
 
+  // context group (router context optimizer: list / show / stats / purge)
+  const context = program
+    .command("context")
+    .description(
+      "Inspect router context-optimizer sessions (shadow transcripts, " +
+        "frozen compaction compartments, and the global stats ledger)",
+    );
+
+  context
+    .command("list")
+    .description("List all shadow-transcript sessions")
+    .action(async () => {
+      await cmdContextList();
+    });
+
+  context
+    .command("show <uid>")
+    .description("Show one session's record and frozen compartments")
+    .option(
+      "--turn <n>",
+      "Show one turn's wire bookkeeping instead (agent-sent vs wire-sent)",
+      (v: string) => Number.parseInt(v, 10),
+    )
+    .action(async (uid: string, opts: { turn?: number }) => {
+      await cmdContextShow(uid, opts);
+    });
+
+  context
+    .command("stats")
+    .description(
+      "Show the global cumulative ledger (survives session purges)",
+    )
+    .action(async () => {
+      await cmdContextStats();
+    });
+
+  context
+    .command("purge [uid]")
+    .description(
+      "Delete one session's raw transcript and compartments (requires --yes); " +
+        "pass --all to purge every session",
+    )
+    .option("--all", "Purge every context session")
+    .option(
+      "--yes",
+      "Confirm the purge (raw transcripts and compartments are deleted)",
+    )
+    .action(async (uid: string | undefined, opts: { all?: boolean; yes?: boolean }) => {
+      if (!opts.all && !uid) {
+        console.error(
+          "Provide a session uid, or --all to purge every session.",
+        );
+        process.exit(1);
+      }
+      await cmdContextPurge(opts.all ? "" : (uid as string), opts);
+    });
+
   // Bare `xrouter` — launch the default agent.
   program.action(async (opts) => {
     requireAuth();
@@ -1404,4 +1701,8 @@ async function main(): Promise<void> {
   }
 }
 
-main();
+// The CLI runs only in a real invocation: tests import this module to
+// drive the exported handlers directly, behind XROUTER_SKIP_MAIN (#3847).
+if (!process.env.XROUTER_SKIP_MAIN) {
+  main();
+}

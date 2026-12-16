@@ -62,6 +62,34 @@ test("validateConfigValue: input_optimizer accepts none and llmtrim", () => {
   assert.match(err, /not a valid input optimizer/);
 });
 
+test("validateConfigValue: context_optimizer accepts none and router, rejects others", () => {
+  assert.equal(validateConfigValue("context_optimizer", "none"), null);
+  assert.equal(validateConfigValue("context_optimizer", "router"), null);
+  const err = validateConfigValue("context_optimizer", "llmtrim");
+  assert.ok(err);
+  assert.match(err, /not a valid context optimizer/);
+  assert.match(err, /Valid values: none, router/);
+});
+
+test("validateConfigValue: context token keys require positive integers", () => {
+  assert.equal(validateConfigValue("context_recency_tokens", "24000"), null);
+  assert.equal(validateConfigValue("context_compact_threshold", "16000"), null);
+  assert.match(validateConfigValue("context_recency_tokens", "abc") ?? "", /positive integer required/);
+  assert.match(validateConfigValue("context_compact_threshold", "0") ?? "", /positive integer required/);
+  assert.match(validateConfigValue("context_recency_tokens", "-5") ?? "", /positive integer required/);
+});
+
+test("validateConfigValue: historian_model accepts any circuit uid string", () => {
+  assert.equal(validateConfigValue("historian_model", "cv-historian-uid"), null);
+});
+
+test("validateConfigValue: context typo → did-you-mean", () => {
+  const err = validateConfigValue("context_optimizerr", "router");
+  assert.ok(err);
+  assert.match(err, /Unknown config key 'context_optimizerr'/);
+  assert.match(err, /Did you mean 'context_optimizer'/);
+});
+
 test("validateConfigValue: default_agent and default_circuit pass schema validation", () => {
   // Structurally valid keys; the live checks (agent registry, catalog)
   // happen in the CLI layer, so the schema accepts any string here.
@@ -86,10 +114,18 @@ test("CONFIG_KEYS: every key is listed in CONFIG_KEY_NAMES, version read-only", 
     "default_circuit",
     "routing_strategy",
     "input_optimizer",
+    "context_optimizer",
+    "historian_model",
+    "context_recency_tokens",
+    "context_compact_threshold",
   ]);
   assert.equal(CONFIG_KEYS.version.readonly, true);
   assert.equal(CONFIG_KEYS.routing_strategy.default, "fastest");
   assert.equal(CONFIG_KEYS.input_optimizer.default, "none");
+  assert.equal(CONFIG_KEYS.context_optimizer.default, "none");
+  assert.equal(CONFIG_KEYS.context_recency_tokens.default, "24000");
+  assert.equal(CONFIG_KEYS.context_compact_threshold.default, "16000");
+  assert.equal(CONFIG_KEYS.historian_model.default, undefined);
   assert.equal(CONFIG_KEYS.default_agent.default, undefined);
 });
 
@@ -128,10 +164,32 @@ test("normalizeConfig: valid full config passes through unchanged", () => {
     default_circuit: "cv-test",
     routing_strategy: "reliable",
     input_optimizer: "llmtrim",
+    context_optimizer: "router",
+    historian_model: "cv-historian",
+    context_recency_tokens: 24000,
+    context_compact_threshold: 16000,
   };
   const { config, warnings } = normalizeConfig(raw);
   assert.deepEqual(config, raw);
   assert.deepEqual(warnings, []);
+});
+
+test("normalizeConfig: invalid context_optimizer value throws naming config.json", () => {
+  assert.throws(
+    () => normalizeConfig({ version: 1, context_optimizer: "shadow" } as never),
+    /not a valid context optimizer[\s\S]*Valid values: none, router[\s\S]*\(in config\.json\)/,
+  );
+});
+
+test("normalizeConfig: non-integer context_recency_tokens throws", () => {
+  assert.throws(
+    () => normalizeConfig({ version: 1, context_recency_tokens: "lots" } as never),
+    /context_recency_tokens[\s\S]*positive integer required[\s\S]*\(in config\.json\)/,
+  );
+  assert.throws(
+    () => normalizeConfig({ version: 1, context_compact_threshold: 0 } as never),
+    /context_compact_threshold[\s\S]*positive integer required[\s\S]*\(in config\.json\)/,
+  );
 });
 
 // ---------------------------------------------------------------------------

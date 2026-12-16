@@ -87,6 +87,13 @@ test("suggestCommand: distance within 2 is suggested", () => {
   assert.equal(suggestCommand("agnt", TOP_LEVEL_COMMANDS), "agent");
 });
 
+test("TOP_LEVEL_COMMANDS: includes the context command group", () => {
+  // main()'s argv pre-scan must accept `xrouter context ...` before the
+  // commander dispatch, otherwise the group is unreachable from the CLI.
+  assert.ok(TOP_LEVEL_COMMANDS.includes("context"));
+  assert.equal(suggestCommand("cntext", TOP_LEVEL_COMMANDS), "context");
+});
+
 test("suggestCommand: far tokens get no suggestion", () => {
   assert.equal(suggestCommand("zzzzzz", TOP_LEVEL_COMMANDS), null);
   assert.equal(suggestCommand("", TOP_LEVEL_COMMANDS), null);
