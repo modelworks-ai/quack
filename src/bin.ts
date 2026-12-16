@@ -20,10 +20,6 @@ import {
 } from "./auth.js";
 import { log } from "./log.js";
 import {
-  familyFastestLatency,
-  familyFastestSpeed,
-  familyPriceFloor,
-  familyZdrStatus,
   formatCircuitDescription,
   formatCreditsPerMillion,
   formatLatency,
@@ -245,22 +241,16 @@ function familyRows(
   circuits: CatalogFamily["circuits"] = family.circuits,
 ): ModelRow[] {
   const rows: ModelRow[] = [];
-  const floor = familyPriceFloor(family);
-  const zdrStatus = familyZdrStatus(family);
-  const hasStats = circuits.some((c) => c.stats !== null);
-  const totalRuns = circuits.reduce(
-    (sum, c) =>
-      sum + (c.available && c.enabled ? (c.stats?.runs ?? 0) : 0),
-    0,
-  );
+  // Family rows carry only the name and family id: ZDR, pricing, and stats
+  // are circuit-level facts, so those cells stay blank.
   rows.push({
     model: family.name,
-    zdr: zdrStatus === "all" ? "yes" : zdrStatus === "some" ? "mixed" : "no",
-    inputPrice: floor ? formatCreditsPerMillion(floor.input) : "—",
-    outputPrice: floor ? formatCreditsPerMillion(floor.output) : "—",
-    runs: hasStats ? formatRuns(totalRuns) : "—",
-    latency: formatLatency(familyFastestLatency(family)),
-    speed: formatSpeed(familyFastestSpeed(family)),
+    zdr: "",
+    inputPrice: "",
+    outputPrice: "",
+    runs: "",
+    latency: "",
+    speed: "",
     // Family id, not a circuit uid: setting it auto-routes across this
     // family's circuits with failover. Circuit rows below pin one circuit.
     circuitUid: family.id,
@@ -328,13 +318,11 @@ function printModelRows(rows: ModelRow[], long: boolean): void {
  */
 const MODELS_TABLE_NOTES = [
   "Notes:",
-  "  [1] Family rows aggregate their circuits: price = cheapest available",
-  "      circuit, runs = summed, latency/speed = fastest.",
-  "  [2] ZDR: yes = zero data retention, no = data retained, mixed = varies",
-  "      by circuit.",
-  "  [3] Uid column: family rows show the family id (auto-route across that",
+  "  [1] ZDR: yes = zero data retention, no = data retained.",
+  "  [2] Uid column: family rows show the family id (auto-route across that",
   "      family's circuits); circuit rows show the circuit uid (pin one",
-  "      circuit).",
+  "      circuit). ZDR, pricing, and stats are circuit-level, so family rows",
+  "      leave those columns blank.",
 ].join("\n");
 
 
