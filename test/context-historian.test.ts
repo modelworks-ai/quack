@@ -374,6 +374,75 @@ test("runHistorian: posts stream:false directly to the bridge, never the local p
   }
 });
 
+test("runHistorian: accumulates an NDJSON stream (the live adaptor shape)", async () => {
+  const { store, cleanup } = sessionStore();
+  pushTurns(store, 30);
+  const xml = wrap(comp(1, 58));
+  // Live adaptors stream even for stream:false — NDJSON lines of forwarded
+  // upstream frames, including reasoning deltas the historian must skip.
+  const body = [
+    'data: {"choices":[{"delta":{"content":"","role":"assistant"},"finish_reason":null}]}',
+    'data: {"choices":[{"delta":{"reasoning_content":"thinking it over","role":"assistant"}}]}',
+    `data: ${JSON.stringify({ choices: [{ delta: { content: xml } }] })}`,
+    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+    'data: {"status":"complete"}',
+    "",
+  ].join("\n");
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(body, {
+      status: 200,
+      headers: { "content-type": "application/stream+json; charset=utf-8" },
+    })) as typeof fetch;
+  try {
+    const outcome = await runHistorian(store, TARGET, RUN_OPTS, API_BASE, () => "tok");
+    assert.ok(outcome.ran, `expected success, got ${outcome.reason}: ${outcome.detail}`);
+    assert.ok(outcome.result);
+    assert.equal(outcome.result.compartments.length, 1);
+    assert.equal(outcome.result.compartments[0].end_seq, 58);
+    // No usage frame arrived: token counts stay zero (billing ground truth
+    // lives on the run-detail endpoint, not in the stream).
+    assert.equal(outcome.result.inTokens, 0);
+    assert.equal(outcome.result.outTokens, 0);
+  } finally {
+    globalThis.fetch = original;
+    cleanup();
+  }
+});
+
+test("runHistorian: SSE frames with a final usage chunk resolve text and usage", async () => {
+  const { store, cleanup } = sessionStore();
+  pushTurns(store, 30);
+  const xml = wrap(comp(1, 58));
+  const body = [
+    `data: ${JSON.stringify({ choices: [{ delta: { content: xml.slice(0, 10) } }] })}`,
+    `data: ${JSON.stringify({ choices: [{ delta: { content: xml.slice(10) } }] })}`,
+    "data: [DONE]",
+    `data: ${JSON.stringify({
+      choices: [],
+      usage: { prompt_tokens: 512, completion_tokens: 128 },
+    })}`,
+    "",
+  ].join("\n");
+  const original = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    })) as typeof fetch;
+  try {
+    const outcome = await runHistorian(store, TARGET, RUN_OPTS, API_BASE, () => "tok");
+    assert.ok(outcome.ran, `expected success, got ${outcome.reason}: ${outcome.detail}`);
+    assert.ok(outcome.result);
+    assert.equal(outcome.result.compartments.length, 1);
+    assert.equal(outcome.result.inTokens, 512);
+    assert.equal(outcome.result.outTokens, 128);
+  } finally {
+    globalThis.fetch = original;
+    cleanup();
+  }
+});
+
 test("runHistorian: a concurrent attempt returns busy without fetching", async () => {
   const { store, cleanup } = sessionStore();
   pushTurns(store, 30);
