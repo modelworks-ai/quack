@@ -13,12 +13,6 @@ xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agent
 - **Cheaper by design.** A local optimizer compacts your agent's context before it hits the wire — same work, fewer billed tokens — and strategies like `cheapest` and `balanced` always pick the best-priced circuit. On long sessions the savings are big: [up to 65% lower cost](#benchmarks) on a real 81K-token agent transcript, with answer quality at parity.
 - **Transparent, not a black box.** Open source, inspectable model catalog, printable agent config (`xrouter agent opencode --print`). xrouter appends to your agent setup — it never silently replaces anything.
 
-## xrouter vs OpenRouter
-
-- **They're a middleman.** OpenRouter sits between you and the providers, routes where the margin works for them, and you can't see which provider actually served you or at what real price. When a route costs less than what you're charged, the difference stays with the router — savings only reach you when they decide to share them.
-- **We route straight to the source.** ModelWorks circuits are compute repos set up by the datacenter operators themselves. xrouter connects directly to the machines running the model — the price you see is the operator's own price, and any saving passes through to you.
-- **Every request is auditable.** You see which circuit served each turn, what it cost, and the tokens it billed — in a local ledger on your own disk.
-
 ## Install
 
 ```bash
@@ -53,6 +47,12 @@ To inspect a circuit:
 ```bash
 xrouter models describe c-v9aqpu1yzmqyc99yuuhfb7d4
 ```
+
+## xrouter vs OpenRouter
+
+- **They're a middleman.** OpenRouter sits between you and the providers, routes where the margin works for them, and you can't see which provider actually served you or at what real price. When a route costs less than what you're charged, the difference stays with the router — savings only reach you when they decide to share them.
+- **We route straight to the source.** ModelWorks circuits are compute repos set up by the datacenter operators themselves. xrouter connects directly to the machines running the model — the price you see is the operator's own price, and any saving passes through to you.
+- **Every request is auditable.** You see which circuit served each turn, what it cost, and the tokens it billed — in a local ledger on your own disk.
 
 ## What it does
 
