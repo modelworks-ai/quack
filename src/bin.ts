@@ -1454,19 +1454,28 @@ export async function cmdContextCost(uid: string): Promise<void> {
   const agentTokens = turns.reduce((s, t) => s + t.agent_tokens, 0);
   const tokensSaved = Math.max(0, agentTokens - wireTokens);
 
-  // Latency: spliced vs passthrough turns, joined by request_id.
-  const modeByRequest = new Map(turns.map((t) => [t.request_id, t.mode]));
+  // Latency, joined by request_id and split three ways by how the turn was
+  // actually served: spliced (one or more compartments served), aligned
+  // (optimizer-served but nothing spliced), passthrough (bypassed).
+  // Upstream rows without a matching turn record are left out — the mode
+  // is what gives the split meaning.
+  const turnByRequest = new Map(turns.map((t) => [t.request_id, t]));
   const splicedMs: number[] = [];
+  const alignedMs: number[] = [];
   const passthroughMs: number[] = [];
   for (const u of upstream) {
     if (u.total_ms == null) continue;
-    if (modeByRequest.get(u.request_id) === "passthrough") passthroughMs.push(u.total_ms);
-    else splicedMs.push(u.total_ms);
+    const turn = turnByRequest.get(u.request_id);
+    if (!turn) continue;
+    if (turn.mode === "passthrough") passthroughMs.push(u.total_ms);
+    else if (turn.compartments.length > 0) splicedMs.push(u.total_ms);
+    else alignedMs.push(u.total_ms);
   }
   const avg = (xs: number[]): number | null =>
     xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length;
   const avgTtfbMs = avg(upstream.map((u) => u.ttfb_ms).filter((v): v is number => v != null));
   const avgSplicedMs = avg(splicedMs);
+  const avgAlignedMs = avg(alignedMs);
   const avgPassthroughMs = avg(passthroughMs);
 
   // Value the saved tokens at the session's own observed debit rate.
@@ -1496,7 +1505,11 @@ export async function cmdContextCost(uid: string): Promise<void> {
           est_saved_credits: estSavedCredits,
           net_saved_credits: netCredits,
           avg_ttfb_ms: avgTtfbMs,
+          spliced_turns: splicedMs.length,
+          aligned_turns: alignedMs.length,
+          passthrough_turns: passthroughMs.length,
           avg_spliced_total_ms: avgSplicedMs,
+          avg_aligned_total_ms: avgAlignedMs,
           avg_passthrough_total_ms: avgPassthroughMs,
           wallet_rows_scanned: scanned,
         },
@@ -1538,6 +1551,7 @@ export async function cmdContextCost(uid: string): Promise<void> {
   console.log(
     `Upstream Latency      ttfb ${fmtMs(avgTtfbMs)}` +
       `, spliced total ${fmtMs(avgSplicedMs)}` +
+      (avgAlignedMs != null ? `, aligned total ${fmtMs(avgAlignedMs)}` : "") +
       (avgPassthroughMs != null ? `, passthrough total ${fmtMs(avgPassthroughMs)}` : ""),
   );
   if (turnRunUids.size + historianRunUids.size === 0) {

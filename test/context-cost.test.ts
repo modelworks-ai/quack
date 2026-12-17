@@ -98,7 +98,13 @@ function seedStore(dir: string, uid: string): SessionStore {
 function logTurn(
   store: SessionStore,
   turn: number,
-  opts: { mode: TurnRecord["mode"]; agentTokens: number; wireTokens: number },
+  opts: {
+    mode: TurnRecord["mode"];
+    agentTokens: number;
+    wireTokens: number;
+    /** Served compartments — non-empty marks the turn as spliced. */
+    compartments?: TurnRecord["compartments"];
+  },
 ): void {
   const record: Omit<TurnRecord, "turn" | "at"> = {
     request_id: `req-${turn}`,
@@ -108,7 +114,7 @@ function logTurn(
     agent_body_sha: "a".repeat(64),
     wire_body_sha: "a".repeat(64),
     cache_stable: true,
-    compartments: [],
+    compartments: opts.compartments ?? [],
   };
   store.logTurn(turn, record);
 }
@@ -182,10 +188,22 @@ const TURN_RUN_UID_2 = "crun-turn-0002";
 const HISTORIAN_RUN_UID = "crun-hist-0001";
 const UNRELATED_RUN_UID = "crun-other-9999";
 
+/** A served-compartment entry — non-empty `compartments` marks a spliced turn. */
+const SERVED_COMPARTMENT: TurnRecord["compartments"] = [
+  { uid: "comp-1", tier: "p1", range: [1, 2] },
+];
+
 function seededCostSession(dir: string): SessionStore {
   const store = seedStore(dir, "ses-cost");
   logTurn(store, 1, { mode: "passthrough", agentTokens: 3000, wireTokens: 3000 });
-  logTurn(store, 2, { mode: "prefix-extend", agentTokens: 9000, wireTokens: 6000 });
+  // Turn 2 served one compartment, so it is genuinely spliced — its 3.5s
+  // belongs in the spliced bucket, turn 1's 12s in the passthrough bucket.
+  logTurn(store, 2, {
+    mode: "prefix-extend",
+    agentTokens: 9000,
+    wireTokens: 6000,
+    compartments: SERVED_COMPARTMENT,
+  });
   logUpstream(store, 1, { runUid: TURN_RUN_UID, ttfb: 800, total: 12000 });
   logUpstream(store, 2, { runUid: TURN_RUN_UID_2, ttfb: 500, total: 3500 });
   addCompartment(store, HISTORIAN_RUN_UID);
@@ -329,11 +347,60 @@ test("context cost: JSON mode emits the full reconciliation object", async () =>
     assert.equal(parsed.est_saved_credits, 0.1 / 3);
     assert.equal(parsed.net_saved_credits, 0.1 / 3 - 0.03);
     assert.equal(parsed.avg_ttfb_ms, 650);
+    assert.equal(parsed.spliced_turns, 1);
+    assert.equal(parsed.aligned_turns, 0);
+    assert.equal(parsed.passthrough_turns, 1);
     assert.equal(parsed.avg_spliced_total_ms, 3500);
+    assert.equal(parsed.avg_aligned_total_ms, null);
     assert.equal(parsed.avg_passthrough_total_ms, 12000);
     assert.equal(parsed.wallet_rows_scanned, 4);
   } finally {
     resetGlobalFlags();
+    log.restore();
+    mock.cleanup();
+    cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// latency buckets
+// ---------------------------------------------------------------------------
+
+test("context cost: latency splits spliced / aligned / passthrough by served compartments", async () => {
+  const { dir, cleanup } = setupLoggedIn();
+  const store = seedStore(dir, "ses-latency");
+  // Three optimizer-identical token totals; the split comes only from the
+  // turn's mode + served-compartments fields.
+  logTurn(store, 1, { mode: "prefix-extend", agentTokens: 1000, wireTokens: 1000 });
+  logTurn(store, 2, {
+    mode: "prefix-extend",
+    agentTokens: 1000,
+    wireTokens: 400,
+    compartments: SERVED_COMPARTMENT,
+  });
+  logTurn(store, 3, { mode: "passthrough", agentTokens: 1000, wireTokens: 1000 });
+  logUpstream(store, 1, { runUid: null, ttfb: 100, total: 4000 });
+  logUpstream(store, 2, { runUid: null, ttfb: 200, total: 2000 });
+  logUpstream(store, 3, { runUid: null, ttfb: 300, total: 8000 });
+  // An upstream row with no matching turn record must land in no bucket.
+  logUpstream(store, 99, { runUid: null, ttfb: null, total: 60000 });
+  // No run uids → the wallet is never queried.
+  const mock = mockFetch({ "GET /api/wallets/transactions": envelope([], {}) });
+  const log = captureLog();
+  try {
+    await bin.cmdContextCost("ses-latency");
+    const out = log.output();
+    assert.match(out, /Turns\s+3 \(4 with upstream timing\)/);
+    // ttfb avg (100+200+300)/3 = 200ms; unjoined row has ttfb null so it
+    // does not disturb the average either.
+    assert.match(
+      out,
+      /ttfb 0\.20s, spliced total 2\.00s, aligned total 4\.00s, passthrough total 8\.00s/,
+    );
+    // The unjoined row's 60s must not leak into any bucket.
+    assert.ok(!out.includes("60.00s"));
+    assert.equal(mock.calls.length, 0);
+  } finally {
     log.restore();
     mock.cleanup();
     cleanup();
