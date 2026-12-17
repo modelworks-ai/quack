@@ -18,10 +18,10 @@ Under the hood, it:
 
 - **Authenticates** via OAuth (browser-based login to your ModelWorks account)
 - **Bundles a catalog** of models and circuits — no per-project setup required
-- **Routes** a model family (e.g. `deepseek-v4.1-flash`) to the best circuit using a strategy, or pins a specific circuit
+- **Routes** a model family (e.g. `deepseek-v4.1-flash`) to the best circuit using a strategy — `cheapest`, `fastest`, `balanced`, … — or pins a specific circuit
 - **Proxies** all requests through a local HTTP server that injects your auth token — so it never appears in config files or `--print` output
 - **Appends** a `modelworks` provider and the ModelWorks x.MCP server to OpenCode without removing your existing providers or plugins
-- **Records** every circuit run to the global config home `runs/` — status, cost, tokens, timing
+- **Records** every circuit run to the global config home `runs/` — status, cost in credits, tokens, timing — a per-run price ledger on your own disk, so what cheaper routing and the input optimizer save is measured per run, not guessed from a vendor's aggregate dashboard (`xrouter agent history`, `xrouter wallet`)
 
 ## Install
 
