@@ -6,3 +6,4 @@ dist-test/
 *.tgz
 src/build-info.json
 .npmrc
+benchmarks/results-*.json
