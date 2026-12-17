@@ -13,6 +13,12 @@ xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agent
 - **Cheaper by design.** A local optimizer compacts your agent's context before it hits the wire — same work, fewer billed tokens — and strategies like `cheapest` and `balanced` always pick the best-priced circuit. On long sessions the savings are big: [up to 65% lower cost](#benchmarks) on a real 81K-token agent transcript, with answer quality at parity.
 - **Transparent, not a black box.** Open source, inspectable model catalog, printable agent config (`xrouter agent opencode --print`). xrouter appends to your agent setup — it never silently replaces anything.
 
+## xrouter vs OpenRouter
+
+- **They're a middleman.** OpenRouter sits between you and the providers, routes where the margin works for them, and you can't see which provider actually served you or at what real price. When a route costs less than what you're charged, the difference stays with the router — savings only reach you when they decide to share them.
+- **We route straight to the source.** ModelWorks circuits are compute repos set up by the datacenter operators themselves. xrouter connects directly to the machines running the model — the price you see is the operator's own price, and any saving passes through to you.
+- **Every request is auditable.** You see which circuit served each turn, what it cost, and the tokens it billed — in a local ledger on your own disk.
+
 ## Benchmarks
 
 Measured, not promised — run against the live DeepSeek V4.1 Flash circuit with a real ~81K-token agent transcript. Full harness and methodology: [benchmarks/](benchmarks/README.md).
@@ -176,48 +182,7 @@ Only circuits with a RUNNING primary version are eligible. A circuit is temporar
 
 ### What gets injected
 
-One `modelworks` provider is added to your OpenCode config, alongside the global **ModelWorks x.MCP** server. Existing providers, plugins, and settings are left alone — xrouter appends, it does not replace.
-
-Family routers are virtual models named `[Family] Auto Route`; pinned circuits use `[Family] <repo_handle>/<repo_name>`:
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "model": "modelworks/deepseek-v4.1-flash",
-  "mcp": {
-    "servers": {
-      "ModelWorks x.MCP": {
-        "type": "remote",
-        "url": "http://localhost:<port>/api/x.mcp",
-        "oauth": false,
-        "protocol": "2026-07-28",
-        "headers": { "Authorization": "Bearer xrouter" }
-      }
-    }
-  },
-  "providers": {
-    "modelworks": {
-      "name": "ModelWorks",
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://localhost:<port>/router/query",
-        "apiKey": "xrouter"
-      },
-      "models": {
-        "deepseek-v4.1-flash": { "name": "[DeepSeek V4.1 Flash] Auto Route" },
-        "deepseek-v4.1-flash/openscale/deepseek-v41-flash": {
-          "name": "[DeepSeek V4.1 Flash] openscale/deepseek-v41-flash"
-        },
-        "deepseek-v4.1-flash/novita/deepseek-v41-flash": {
-          "name": "[DeepSeek V4.1 Flash] novita/deepseek-v41-flash"
-        }
-      }
-    }
-  }
-}
-```
-
-The `Bearer xrouter` and `apiKey: "xrouter"` are dummies — the proxy overrides them with the real token on every request.
+One `modelworks` provider and the global **ModelWorks x.MCP** server, appended to your OpenCode config — existing providers, plugins, and settings are left untouched. Models appear as `[Family] Auto Route` (family router) or `[Family] <repo_handle>/<repo_name>` (pinned circuit); the config itself carries no secrets, so `xrouter agent opencode --print` output is safe to share.
 
 ### Config home
 
