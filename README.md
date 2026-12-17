@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="xrouter" width="480">
+  <img src="assets/logo.png" alt="xrouter" width="160">
 </p>
 
 # xrouter
