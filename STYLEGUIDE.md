@@ -254,9 +254,15 @@ Previously open, now closed:
    out-of-enum values are rejected with the valid choices. Error messages
    now name the command, never the file to hand-edit.
 
-Still open, in priority order (evidence from probing the installed build
-0.3.28 on 2026-12-14 unless noted):
+Closed (see the "Closed" entries above): evidence for every item came
+from probing the installed build, and each fix ships in a tagged
+release.
 
-1. **`--version` leaks build-tree state**: `0.3.28+20261215041022
-   (5646a78-dirty)` — fine for dev builds, but the `-dirty` suffix shouldn't
-   ship in tagged releases.
+1. ~~**`--version` leaks build-tree state**: `0.3.28+20261215041022
+   (5646a78-dirty)`~~ Closed: the mechanism, not just the symptom.
+   `src/build-info.json` is gitignored, so a build writing it cannot
+   dirty the tree (`git status --porcelain` never lists ignored files —
+   pinned by test/release.test.ts against a fixture repo), and
+   `release.mjs` preflights a clean, pushed tree before building.
+   Verified against the v0.4.3 tarball's build-info.json: `"dirty":
+   false`. Dev builds may still show `-dirty` — that is intentional.

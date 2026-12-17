@@ -9,35 +9,11 @@
  */
 
 import { writeFileSync, readFileSync } from "node:fs";
-import { execSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitCommit, gitCommitLong, gitDirty } from "./build-info-lib.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function gitCommit() {
-  try {
-    return execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim();
-  } catch {
-    return "unknown";
-  }
-}
-
-function gitCommitLong() {
-  try {
-    return execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
-  } catch {
-    return "unknown";
-  }
-}
-
-function gitDirty() {
-  try {
-    return execSync("git status --porcelain", { encoding: "utf8" }).trim().length > 0;
-  } catch {
-    return false;
-  }
-}
 
 const now = new Date();
 const buildNumber = now.toISOString().replace(/[-:T]/g, "").slice(0, 14); // YYYYMMDDHHmmss
