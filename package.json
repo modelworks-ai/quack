@@ -1,6 +1,6 @@
 {
   "name": "@modelworks/xrouter",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Route direct to high-performance datacenters via ModelWorks. OAuth login, family routing, local auth-injecting proxy, bundled model catalog, and run history.",
   "type": "module",
   "bin": {
