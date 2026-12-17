@@ -1,10 +1,20 @@
-# @modelworks/xrouter
+<p align="center">
+  <img src="assets/logo.png" alt="xrouter" width="480">
+</p>
 
-Route direct to high-performance datacenters via [ModelWorks](https://modelworks.ai) — with OAuth login, a local auth-injecting proxy, a bundled model catalog, family routing, and run history.
+# xrouter
+
+xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agents like [OpenCode](https://opencode.ai) — routing direct to high-performance datacenters, **on your own machine**.
+
+## Why xrouter
+
+- **Private by architecture.** Everything runs on your computer. The proxy is a `localhost`-only process, OAuth credentials live in your global config home (`chmod 0600`), and your auth token is injected by the proxy at request time — it never appears in agent configs, project files, or `--print` output. Run history stays on your disk as metadata only; no request or response bodies are ever stored.
+- **Cheaper by design.** An optional local input optimizer (`llmtrim`) compacts request bodies before they're sent — the same work for fewer billed tokens, executed locally in WebAssembly with no extra service or network call. Routing strategies (`cheapest`, `balanced`, …) pick the best-priced circuit in a family, and every run is recorded with its true cost, tokens, and timing, so savings are measured rather than guessed. The metrics classify every turn honestly — optimizer-served vs. passthrough — so a "saving" only counts when the optimizer actually served the turn.
+- **Transparent, not a black box.** Open source. The model catalog is a bundled, inspectable manifest resolved against live public pricing and stats. The exact config injected into your agent can be printed and audited (`xrouter agent opencode --print`). And xrouter appends to your agent setup — it never silently replaces your existing providers, plugins, or settings.
 
 ## What it does
 
-xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agents like [OpenCode](https://opencode.ai). It:
+Under the hood, it:
 
 - **Authenticates** via OAuth (browser-based login to your ModelWorks account)
 - **Bundles a catalog** of models and circuits — no per-project setup required
