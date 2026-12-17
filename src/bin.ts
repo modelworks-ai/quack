@@ -1198,7 +1198,7 @@ export async function cmdContextList(): Promise<void> {
     model: s.model_id ?? "—",
     messages: String(s.message_count),
     compactedTo: s.compacted_upto > 0 ? String(s.compacted_upto) : "—",
-    state: s.mc_active ? `${C.yellow}mc-passthrough${C.reset}` : "optimizing",
+    state: s.mc_active ? `${C.yellow}mc-passthrough${C.reset}` : "optimizer-owned",
     lastActivity: s.last_activity,
   }));
 
@@ -1295,7 +1295,7 @@ export async function cmdContextShow(
     `Compacted    ${record.compacted_upto > 0 ? `seq ≤ ${record.compacted_upto}` : "not yet compacted"}`,
   );
   console.log(
-    `State        ${record.mc_active ? "magic-context passthrough" : "optimizing"}`,
+    `State        ${record.mc_active ? "magic-context passthrough" : "optimizer-owned"}`,
   );
 
   if (compartments.length > 0) {
