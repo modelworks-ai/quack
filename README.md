@@ -19,29 +19,6 @@ xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agent
 - **We route straight to the source.** ModelWorks circuits are compute repos set up by the datacenter operators themselves. xrouter connects directly to the machines running the model — the price you see is the operator's own price, and any saving passes through to you.
 - **Every request is auditable.** You see which circuit served each turn, what it cost, and the tokens it billed — in a local ledger on your own disk.
 
-## What it does
-
-Under the hood, it:
-
-- **Authenticates** via OAuth (browser-based login to your ModelWorks account)
-- **Bundles a catalog** of models and circuits — no per-project setup required
-- **Routes** a model family (e.g. `deepseek-v4.1-flash`) to the best circuit using a strategy — `cheapest`, `fastest`, `balanced`, … — or pins a specific circuit
-- **Proxies** all requests through a local HTTP server that injects your auth token — so it never appears in config files or `--print` output
-- **Appends** a `modelworks` provider and the ModelWorks x.MCP server to OpenCode without removing your existing providers or plugins
-- **Records** every circuit run to the global config home `runs/` — status, cost in credits, tokens, timing — a per-run price ledger on your own disk, so what cheaper routing and the input optimizer save is measured per run, not guessed from a vendor's aggregate dashboard (`xrouter agent history`, `xrouter wallet`)
-
-## Benchmarks
-
-Measured, not promised — run against the live DeepSeek V4.1 Flash circuit with a real ~81K-token agent transcript. Full harness and methodology: [benchmarks/](benchmarks/README.md).
-
-| Variant | Tokens sent | List cost | Saving |
-| --- | --- | --- | --- |
-| Raw transcript | 80,964 | $0.89 | — |
-| + llmtrim (lossless trim) | 73,584 | $0.87 | −1.5% |
-| + context optimizer | **25,688** | **$0.31** | **−65%** |
-
-The context optimizer froze the session's settled history into 25 compartments and served a 68% smaller body. Answer quality held at the model's own nondeterminism baseline (token-overlap 0.245 vs 0.249 — raw re-asked the same question twice), so the compaction lost nothing the answer needed. Below the compaction trigger, xrouter honestly serves the raw shape and claims nothing. Wallet debits reconciled to the cent.
-
 ## Install
 
 ```bash
@@ -76,6 +53,29 @@ To inspect a circuit:
 ```bash
 xrouter models describe c-v9aqpu1yzmqyc99yuuhfb7d4
 ```
+
+## What it does
+
+Under the hood, it:
+
+- **Authenticates** via OAuth (browser-based login to your ModelWorks account)
+- **Bundles a catalog** of models and circuits — no per-project setup required
+- **Routes** a model family (e.g. `deepseek-v4.1-flash`) to the best circuit using a strategy — `cheapest`, `fastest`, `balanced`, … — or pins a specific circuit
+- **Proxies** all requests through a local HTTP server that injects your auth token — so it never appears in config files or `--print` output
+- **Appends** a `modelworks` provider and the ModelWorks x.MCP server to OpenCode without removing your existing providers or plugins
+- **Records** every circuit run to the global config home `runs/` — status, cost in credits, tokens, timing — a per-run price ledger on your own disk, so what cheaper routing and the input optimizer save is measured per run, not guessed from a vendor's aggregate dashboard (`xrouter agent history`, `xrouter wallet`)
+
+## Benchmarks
+
+Measured, not promised — run against the live DeepSeek V4.1 Flash circuit with a real ~81K-token agent transcript. Full harness and methodology: [benchmarks/](benchmarks/README.md).
+
+| Variant | Tokens sent | List cost | Saving |
+| --- | --- | --- | --- |
+| Raw transcript | 80,964 | $0.89 | — |
+| + llmtrim (lossless trim) | 73,584 | $0.87 | −1.5% |
+| + context optimizer | **25,688** | **$0.31** | **−65%** |
+
+The context optimizer froze the session's settled history into 25 compartments and served a 68% smaller body. Answer quality held at the model's own nondeterminism baseline (token-overlap 0.245 vs 0.249 — raw re-asked the same question twice), so the compaction lost nothing the answer needed. Below the compaction trigger, xrouter honestly serves the raw shape and claims nothing. Wallet debits reconciled to the cent.
 
 ## First-run setup
 
