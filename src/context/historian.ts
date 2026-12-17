@@ -408,6 +408,14 @@ export async function runHistorian(
       body: JSON.stringify({
         model: target.model_id,
         stream: false,
+        // An explicit output cap guards against a runaway reasoning burn,
+        // but it must clear the compartment payload for large slices: 8000
+        // truncated a 352-message slice mid-<compartments> (finish_reason
+        // "length", cr-fdf4nuo2jy4gocber54i6vjv) and the validation then
+        // rejected the whole output, leaving the slice uncompacted. 16000
+        // gives ~2x headroom over the ~9K that slice needed; the cap is a
+        // ceiling, not a reservation, so it costs nothing when unused.
+        max_tokens: 16000,
         messages: [
           { role: "system", content: HISTORIAN_SYSTEM_PROMPT },
           { role: "user", content: input },
