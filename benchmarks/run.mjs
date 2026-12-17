@@ -41,7 +41,9 @@
  *   node benchmarks/run.mjs [--api-token <mw_…>] [--only A,B] [--out results.json]
  *
  * The API token is accepted from --api-token or $XROUTER_BENCH_API_TOKEN and
- * is never written anywhere. Rotate it after the run.
+ * is never written anywhere. For local convenience a gitignored .env at the
+ * repo root is loaded first (see .env.example); real env vars win over it.
+ * Rotate the token after the run.
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -412,6 +414,7 @@ async function optimizerWireShape(mods, apiToken, messages) {
 // ---------------------------------------------------------------------------
 
 function loadOauthToken() {
+  if (process.env.XROUTER_BENCH_OAUTH_TOKEN) return process.env.XROUTER_BENCH_OAUTH_TOKEN;
   const path = join(os.homedir(), ".config", "xrouter", "credentials.json");
   if (!existsSync(path)) return null;
   try {
@@ -633,7 +636,40 @@ function pickResult(r) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// .env — secrets never live in code or in the repo. The harness reads
+// $XROUTER_BENCH_API_TOKEN (and optionally $XROUTER_BENCH_OAUTH_TOKEN to
+// override the credentials-file lookup) from the environment; a .env file
+// at the repo root is a convenience fallback for local runs. Real env vars
+// always win over .env, and .env itself is gitignored (see .env.example).
+// ---------------------------------------------------------------------------
+
+function loadDotEnv() {
+  const path = join(ROOT, ".env");
+  if (!existsSync(path)) return;
+  let raw;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return; // unreadable .env: ignore, env vars still work
+  }
+  for (const line of raw.split("\n")) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/.exec(line);
+    if (!m || line.trim().startsWith("#")) continue;
+    const key = m[1];
+    let value = m[2];
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
 async function main() {
+  loadDotEnv();
   const args = parseArgs(process.argv.slice(2));
   const apiToken = args.apiToken ?? process.env.XROUTER_BENCH_API_TOKEN;
   if (!apiToken) {
