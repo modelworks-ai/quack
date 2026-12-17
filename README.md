@@ -8,10 +8,22 @@ xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agent
 
 ## Why xrouter
 
-- **Direct from the datacenter.** ModelWorks routes straight to the high-performance datacenters actually running the model — there's no aggregator in the middle marking up upstream prices. Routing is transparent: you see the exact circuit that served each request, and what it cost, at the datacenter's own price. When there are savings, they're passed on to you — not pocketed as a routing margin the way aggregator platforms like OpenRouter take a cut on top of provider pricing.
-- **Private by architecture.** Everything runs on your computer. The proxy is a `localhost`-only process, OAuth credentials live in your global config home (`chmod 0600`), and your auth token is injected by the proxy at request time — it never appears in agent configs, project files, or `--print` output. Run history stays on your disk as metadata only; no request or response bodies are ever stored.
-- **Cheaper by design.** An optional local input optimizer (`llmtrim`) compacts request bodies before they're sent — the same work for fewer billed tokens, executed locally in WebAssembly with no extra service or network call. Routing strategies (`cheapest`, `balanced`, …) pick the best-priced circuit in a family, and every run is recorded with its true cost, tokens, and timing, so savings are measured rather than guessed. The metrics classify every turn honestly — optimizer-served vs. passthrough — so a "saving" only counts when the optimizer actually served the turn.
-- **Transparent, not a black box.** Open source. The model catalog is a bundled, inspectable manifest resolved against live public pricing and stats. The exact config injected into your agent can be printed and audited (`xrouter agent opencode --print`). And xrouter appends to your agent setup — it never silently replaces your existing providers, plugins, or settings.
+- **Direct from the datacenter.** Requests route straight to the high-performance datacenters actually running the model — no aggregator in the middle marking up prices. You see the exact circuit and its real price on every request, and savings pass through to you.
+- **Private by architecture.** It all runs on your machine: a localhost-only proxy, credentials on your own disk, your token never in a config file. History is local, metadata-only — no request or response bodies, ever.
+- **Cheaper by design.** A local optimizer compacts your agent's context before it hits the wire — same work, fewer billed tokens — and strategies like `cheapest` and `balanced` always pick the best-priced circuit. On long sessions the savings are big: [up to 65% lower cost](#benchmarks) on a real 81K-token agent transcript, with answer quality at parity.
+- **Transparent, not a black box.** Open source, inspectable model catalog, printable agent config (`xrouter agent opencode --print`). xrouter appends to your agent setup — it never silently replaces anything.
+
+## Benchmarks
+
+Measured, not promised — run against the live DeepSeek V4.1 Flash circuit with a real ~81K-token agent transcript. Full harness and methodology: [benchmarks/](benchmarks/README.md).
+
+| Variant | Tokens sent | List cost | Saving |
+| --- | --- | --- | --- |
+| Raw transcript | 80,964 | $0.89 | — |
+| + llmtrim (lossless trim) | 73,584 | $0.87 | −1.5% |
+| + context optimizer | **25,688** | **$0.31** | **−65%** |
+
+The context optimizer froze the session's settled history into 25 compartments and served a 68% smaller body. Answer quality held at the model's own nondeterminism baseline (token-overlap 0.245 vs 0.249 — raw re-asked the same question twice), so the compaction lost nothing the answer needed. Below the compaction trigger, xrouter honestly serves the raw shape and claims nothing. Wallet debits reconciled to the cent.
 
 ## What it does
 
@@ -26,16 +38,6 @@ Under the hood, it:
 
 ## Install
 
-**npm:**
-
-```bash
-npm i -g @modelworks/xrouter
-```
-
-Requires Node 18+.
-
-**curl (no npm required):**
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash
 ```
@@ -45,10 +47,10 @@ Downloads xrouter to `~/.xrouter/`. If Node 18+ isn't installed, the script auto
 ## Quick start
 
 ```bash
-# 1. Log in (opens browser for OAuth)
-xrouter auth login
+# 1. Set up — logs you in (browser OAuth), then picks your default model and agent
+xrouter init
 
-# 2. Launch OpenCode (auto-creates the global config home on first run)
+# 2. Launch OpenCode
 cd my-project
 xrouter
 ```
