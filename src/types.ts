@@ -286,6 +286,11 @@ export interface OptimizedRequest {
   appliedStages: string[];
   /** Whether the body differs from the input. */
   changed: boolean;
+  /**
+   * The optimizer's request id, when it assigned one — the join key
+   * between the turn log and the upstream timing sidecar.
+   */
+  requestId?: string;
 }
 
 /** A pluggable request-body optimizer. */
@@ -314,6 +319,28 @@ export interface ProxyOptions {
   onLog?: (method: string, path: string, status: number) => void;
   onDebug?: (entry: string) => void;
   onRunComplete?: (runUid: string) => void;
+  /**
+   * Upstream accounting for one adaptor query, fired when the response
+   * stream ends (or immediately for a bodyless response): latency to
+   * first byte, total duration, the run uid, and the optimizer's
+   * request id when a context optimizer ran. Not fired for
+   * non-adaptor requests.
+   */
+  onUpstreamComplete?: (info: UpstreamInfo) => void;
+}
+
+/** Per-request upstream wire metrics delivered by the proxy. */
+export interface UpstreamInfo {
+  /** Wall-clock ms from request start to the first forwarded byte. */
+  ttfbMs: number | null;
+  /** Wall-clock ms from request start to the response stream end. */
+  totalMs: number;
+  /** `x-circuit-run-uid` response header, when the adaptor sent one. */
+  runUid: string | null;
+  /** The optimizer's request id, when a context optimizer ran on this body. */
+  requestId: string | null;
+  /** The HTTP status the upstream returned. */
+  status: number;
 }
 
 // ---------------------------------------------------------------------------

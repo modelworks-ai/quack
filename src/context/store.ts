@@ -27,6 +27,7 @@ import type {
   SessionRecord,
   StoredMessage,
   TurnRecord,
+  UpstreamRecord,
 } from "./types.js";
 
 /** Root of the context store inside the xrouter config home. */
@@ -131,7 +132,8 @@ export function findSession(
 export function readStats(configHome: string): ContextStats {
   try {
     const raw = fs.readFileSync(statsPath(configHome), "utf8");
-    return JSON.parse(raw) as ContextStats;
+    // Older ledgers predate the ops-health counters — zero the absents.
+    return normalizeStats(JSON.parse(raw) as ContextStats);
   } catch {
     return {
       turns: 0,
@@ -144,9 +146,28 @@ export function readStats(configHome: string): ContextStats {
       historian_in_tokens: 0,
       historian_out_tokens: 0,
       sessions_purged: 0,
+      historian_failures: 0,
+      triggers_dropped: 0,
+      compacted_source_tokens: 0,
+      compacted_tier_tokens: 0,
       updated_at: new Date().toISOString(),
     };
   }
+}
+
+/**
+ * Normalize a stats ledger read from disk: older ledgers predate the
+ * ops-health counters, so absent keys are zeroed rather than `undefined`
+ * (which would poison arithmetic in the stats summary).
+ */
+export function normalizeStats(raw: ContextStats): ContextStats {
+  return {
+    ...raw,
+    historian_failures: raw.historian_failures ?? 0,
+    triggers_dropped: raw.triggers_dropped ?? 0,
+    compacted_source_tokens: raw.compacted_source_tokens ?? 0,
+    compacted_tier_tokens: raw.compacted_tier_tokens ?? 0,
+  };
 }
 
 /**
@@ -348,6 +369,24 @@ export class SessionStore {
     return full;
   }
 
+  get upstreamPath(): string {
+    return path.join(this.dir, "upstream.jsonl");
+  }
+
+  /**
+   * Append one upstream timing record to the sidecar. Joined to
+   * turns.jsonl by request_id; written when the response stream ends —
+   * later than the turn record, hence a separate append-only file.
+   */
+  logUpstream(record: Omit<UpstreamRecord, "at">): UpstreamRecord {
+    const full: UpstreamRecord = {
+      at: new Date().toISOString(),
+      ...record,
+    };
+    appendJsonl(this.upstreamPath, full);
+    return full;
+  }
+
   get turns(): TurnRecord[] {
     return readJsonl<TurnRecord>(this.turnsPath);
   }
@@ -375,6 +414,11 @@ export class SessionStore {
   /** All turn records ever written for this session (for `context show`). */
   static readTurns(configHome: string, uid: string): TurnRecord[] {
     return readJsonl<TurnRecord>(path.join(sessionDir(configHome, uid), "turns.jsonl"));
+  }
+
+  /** All upstream timing records (sidecar joined to turns by request_id). */
+  static readUpstream(configHome: string, uid: string): UpstreamRecord[] {
+    return readJsonl<UpstreamRecord>(path.join(sessionDir(configHome, uid), "upstream.jsonl"));
   }
 
   /** All compartments (for `context show`). */

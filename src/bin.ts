@@ -35,6 +35,7 @@ import {
   validateConfigValue,
 } from "./config_keys.js";
 import { listRunRecords, getRunRecord } from "./history.js";
+import { getWalletTransactions } from "./api.js";
 import { loadManifest, searchFamilies } from "./manifest.js";
 import {
   configPath,
@@ -1348,8 +1349,221 @@ export async function cmdContextStats(): Promise<void> {
   console.log(
     `Historian Tokens      ${stats.historian_in_tokens} in / ${stats.historian_out_tokens} out`,
   );
+  if (
+    stats.historian_calls > 0 ||
+    stats.historian_failures > 0 ||
+    stats.triggers_dropped > 0
+  ) {
+    console.log(
+      `Historian Health      ${stats.historian_failures} failed run(s), ` +
+        `${stats.triggers_dropped} dropped trigger(s)`,
+    );
+  }
+  if (stats.compacted_source_tokens > 0) {
+    const yieldPct = (
+      (1 - stats.compacted_tier_tokens / stats.compacted_source_tokens) *
+      100
+    ).toFixed(1);
+    console.log(
+      `Compaction Yield      ${stats.compacted_source_tokens} raw tokens → ` +
+        `${stats.compacted_tier_tokens} summary tokens (${yieldPct}% smaller)`,
+    );
+  }
   console.log(`Sessions Purged       ${stats.sessions_purged}`);
   printFootnote(`Updated at ${stats.updated_at}`);
+}
+
+/** Format a credit value without trailing-zero noise. */
+function fmtCreditValue(value: number): string {
+  const fixed = value.toFixed(4);
+  return fixed.replace(/\.?0+$/, "") || "0";
+}
+
+/**
+ * `xrouter context cost <uid>` — reconcile one session against the wallet.
+ *
+ * Joins the run uids recorded in upstream.jsonl (user turns) and
+ * compartments.jsonl (historian compactions) to wallet debits, then values
+ * the session's splicing savings at the observed per-turn debit rate:
+ * the net number is what the optimizer saved after paying its own bill.
+ */
+export async function cmdContextCost(uid: string): Promise<void> {
+  const record = findSession(xrouterDir(), uid);
+  if (!record) {
+    console.error(`Context session ${uid} not found.`);
+    console.error(`Registry location: ${contextRoot(xrouterDir())}`);
+    process.exit(1);
+  }
+
+  const dir = xrouterDir();
+  const turns = SessionStore.readTurns(dir, uid);
+  const upstream = SessionStore.readUpstream(dir, uid);
+  const compartments = SessionStore.readCompartments(dir, uid);
+
+  const turnRunUids = new Set(
+    upstream
+      .map((u) => u.circuit_run_uid)
+      .filter((v): v is string => typeof v === "string"),
+  );
+  const historianRunUids = new Set(
+    compartments
+      .map((c) => c.historian_run_uid)
+      .filter((v): v is string => typeof v === "string"),
+  );
+
+  // Wallet debits, newest-first; stop once we scroll past the session's
+  // earliest recorded activity (older pages can only be older still).
+  const stamps = [
+    ...turns.map((t) => t.at),
+    ...upstream.map((u) => u.at),
+    ...compartments.map((c) => c.created_at),
+  ].filter((s): s is string => typeof s === "string");
+  const earliestAt = stamps.length > 0 ? stamps.reduce((a, b) => (a < b ? a : b)) : null;
+
+  let turnCredits = 0;
+  let historianCredits = 0;
+  let scanned = 0;
+  if (turnRunUids.size + historianRunUids.size > 0) {
+    const token = await requireToken();
+    const apiBase = getApiBase();
+    const PAGE = 100;
+    const MAX_PAGES = 10;
+    outer: for (let page = 1; page <= MAX_PAGES; page += 1) {
+      const { transactions } = await getWalletTransactions(apiBase, token, {
+        page,
+        limit: PAGE,
+      });
+      if (transactions.length === 0) break;
+      for (const tx of transactions) {
+        scanned += 1;
+        if (earliestAt && tx.created_at && tx.created_at < earliestAt) {
+          break outer;
+        }
+        const runUid = tx.circuit_run_uid ?? null;
+        if (!runUid) continue;
+        const credits = Number(tx.credits ?? 0);
+        if (turnRunUids.has(runUid)) turnCredits += credits;
+        else if (historianRunUids.has(runUid)) historianCredits += credits;
+      }
+      if (transactions.length < PAGE) break;
+    }
+  }
+
+  // Token bookkeeping from the local turn log.
+  const wireTokens = turns.reduce((s, t) => s + t.wire_tokens, 0);
+  const agentTokens = turns.reduce((s, t) => s + t.agent_tokens, 0);
+  const tokensSaved = Math.max(0, agentTokens - wireTokens);
+
+  // Latency, joined by request_id and split three ways by how the turn was
+  // actually served: spliced (one or more compartments served), aligned
+  // (optimizer-served but nothing spliced), passthrough (bypassed).
+  // Upstream rows without a matching turn record are left out — the mode
+  // is what gives the split meaning.
+  const turnByRequest = new Map(turns.map((t) => [t.request_id, t]));
+  const splicedMs: number[] = [];
+  const alignedMs: number[] = [];
+  const passthroughMs: number[] = [];
+  for (const u of upstream) {
+    if (u.total_ms == null) continue;
+    const turn = turnByRequest.get(u.request_id);
+    if (!turn) continue;
+    if (turn.mode === "passthrough") passthroughMs.push(u.total_ms);
+    else if (turn.compartments.length > 0) splicedMs.push(u.total_ms);
+    else alignedMs.push(u.total_ms);
+  }
+  const avg = (xs: number[]): number | null =>
+    xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length;
+  const avgTtfbMs = avg(upstream.map((u) => u.ttfb_ms).filter((v): v is number => v != null));
+  const avgSplicedMs = avg(splicedMs);
+  const avgAlignedMs = avg(alignedMs);
+  const avgPassthroughMs = avg(passthroughMs);
+
+  // Value the saved tokens at the session's own observed debit rate.
+  const creditsPer1k =
+    wireTokens > 0 && turnCredits > 0 ? (turnCredits / wireTokens) * 1000 : null;
+  const estSavedCredits =
+    creditsPer1k != null ? (tokensSaved / 1000) * creditsPer1k : null;
+  const netCredits =
+    estSavedCredits != null ? estSavedCredits - historianCredits : null;
+
+  const fmtMs = (v: number | null): string =>
+    v == null ? "—" : `${(v / 1000).toFixed(2)}s`;
+
+  if (isJsonMode()) {
+    console.log(
+      JSON.stringify(
+        {
+          session_uid: uid,
+          turns: turns.length,
+          turn_credits: turnCredits,
+          historian_credits: historianCredits,
+          total_credits: turnCredits + historianCredits,
+          agent_tokens: agentTokens,
+          wire_tokens: wireTokens,
+          tokens_saved: tokensSaved,
+          credits_per_1k_tokens: creditsPer1k,
+          est_saved_credits: estSavedCredits,
+          net_saved_credits: netCredits,
+          avg_ttfb_ms: avgTtfbMs,
+          spliced_turns: splicedMs.length,
+          aligned_turns: alignedMs.length,
+          passthrough_turns: passthroughMs.length,
+          avg_spliced_total_ms: avgSplicedMs,
+          avg_aligned_total_ms: avgAlignedMs,
+          avg_passthrough_total_ms: avgPassthroughMs,
+          wallet_rows_scanned: scanned,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log(`Session               ${uid}`);
+  console.log(`Turns                 ${turns.length} (${upstream.length} with upstream timing)`);
+  console.log(
+    `Turn Spend            ${fmtCreditValue(turnCredits)} credits` +
+      (turnRunUids.size > 0 ? ` (${turnRunUids.size} wallet debit(s))` : ""),
+  );
+  console.log(
+    `Historian Spend       ${fmtCreditValue(historianCredits)} credits` +
+      ` (${compartments.length} compartment(s))`,
+  );
+  console.log(
+    `Total xRouter Cost    ${fmtCreditValue(turnCredits + historianCredits)} credits`,
+  );
+  console.log(
+    `Wire Tokens           ${wireTokens}` +
+      (creditsPer1k != null ? ` (${creditsPer1k.toFixed(4)} credits/1K)` : ""),
+  );
+  console.log(`Tokens Saved          ${tokensSaved}`);
+  if (estSavedCredits != null) {
+    console.log(`Est. Saved            ${fmtCreditValue(estSavedCredits)} credits`);
+    console.log(
+      `Net (Saved − Historian) ${fmtCreditValue(netCredits ?? 0)} credits`,
+    );
+  } else {
+    console.log(
+      `Net                   — (no matched turn debits yet to price savings)`,
+    );
+  }
+  console.log(
+    `Upstream Latency      ttfb ${fmtMs(avgTtfbMs)}` +
+      `, spliced total ${fmtMs(avgSplicedMs)}` +
+      (avgAlignedMs != null ? `, aligned total ${fmtMs(avgAlignedMs)}` : "") +
+      (avgPassthroughMs != null ? `, passthrough total ${fmtMs(avgPassthroughMs)}` : ""),
+  );
+  if (turnRunUids.size + historianRunUids.size === 0) {
+    printFootnote(
+      "No run uids recorded yet — run turns through the proxy first.",
+    );
+  } else if (turnCredits + historianCredits === 0) {
+    printFootnote(
+      `No wallet debits matched this session's ${turnRunUids.size + historianRunUids.size} run uid(s) ` +
+        `(${scanned} row(s) scanned).`,
+    );
+  }
 }
 
 /**
@@ -1637,6 +1851,16 @@ function buildCli(): Command {
     )
     .action(async () => {
       await cmdContextStats();
+    });
+
+  context
+    .command("cost <uid>")
+    .description(
+      "Reconcile one session against the wallet (turn spend, historian " +
+        "compaction bill, and net optimizer savings)",
+    )
+    .action(async (uid: string) => {
+      await cmdContextCost(uid);
     });
 
   context

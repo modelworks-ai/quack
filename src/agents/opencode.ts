@@ -394,6 +394,9 @@ export async function runOpenCodeSession(
     router,
     optimizer,
     contextOptimizer,
+    onUpstreamComplete: contextOptimizer
+      ? (info) => contextOptimizer.noteUpstream(info)
+      : undefined,
     onLog:
       opts.verbose || opts.debug
         ? (method, path, status) => {

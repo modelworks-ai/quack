@@ -126,11 +126,18 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
         // would both bust the provider prompt cache (the body is
         // cache-stable by construction) and desync the store's
         // wire_body_sha from the bytes actually sent.
+        let optimizerRequestId: string | null = null;
+        // First forwarded response byte (for the upstream timing sidecar).
+        let firstByteAt: number | null = null;
+        const markTtfb = (): void => {
+          if (firstByteAt === null) firstByteAt = Date.now();
+        };
         if (isAdaptorQuery && body && opts.contextOptimizer) {
           const optimizeStart = Date.now();
           try {
             const optimized = await opts.contextOptimizer.optimize(body);
             body = Buffer.from(optimized.body);
+            optimizerRequestId = optimized.requestId ?? null;
             const elapsed = Date.now() - optimizeStart;
             debug(
               `context optimizer (${opts.contextOptimizer.name}): ` +
@@ -151,6 +158,7 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
           try {
             const optimized = await opts.optimizer.optimize(body);
             body = Buffer.from(optimized.body);
+            optimizerRequestId = optimized.requestId ?? null;
             const elapsed = Date.now() - optimizeStart;
             debug(
               `input optimizer (${opts.optimizer.name}): ` +
@@ -311,6 +319,16 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
 
         const finish = () => {
           if (runUid && onRunComplete) onRunComplete(runUid);
+          const onUpstreamComplete = opts.onUpstreamComplete;
+          if (onUpstreamComplete && isAdaptorQuery) {
+            onUpstreamComplete({
+              ttfbMs: firstByteAt !== null ? firstByteAt - startTime : null,
+              totalMs: Date.now() - startTime,
+              runUid,
+              requestId: optimizerRequestId,
+              status: upstream.status,
+            });
+          }
         };
 
         // Stream the response body (SSE, NDJSON, JSON).
@@ -326,6 +344,7 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
                 if (firstChunk) {
                   bodyBytes += firstChunk.length;
                   debugBody += decoder.decode(firstChunk, { stream: true });
+                  markTtfb();
                   res.write(firstChunk);
                 }
                 for (;;) {
@@ -335,6 +354,7 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
                   if (debugBody.length < 2000) {
                     debugBody += decoder.decode(value, { stream: true });
                   }
+                  markTtfb();
                   res.write(value);
                 }
                 res.end();
@@ -354,10 +374,14 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
           } else {
             const pumpPlain = async () => {
               try {
-                if (firstChunk) res.write(firstChunk);
+                if (firstChunk) {
+                  markTtfb();
+                  res.write(firstChunk);
+                }
                 for (;;) {
                   const { done, value } = await reader.read();
                   if (done) break;
+                  markTtfb();
                   res.write(value);
                 }
                 res.end();
@@ -369,6 +393,7 @@ export function startProxy(opts: ProxyOptions): Promise<ProxyHandle> {
             void pumpPlain();
           }
         } else {
+          markTtfb();
           res.end();
           if (opts.onDebug) {
             debug("--- response body (empty) ---");
