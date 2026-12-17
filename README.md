@@ -48,12 +48,6 @@ To inspect a circuit:
 xrouter models describe c-v9aqpu1yzmqyc99yuuhfb7d4
 ```
 
-## xrouter vs OpenRouter
-
-- **They're a middleman.** OpenRouter sits between you and the providers, routes where the margin works for them, and you can't see which provider actually served you or at what real price. When a route costs less than what you're charged, the difference stays with the router — savings only reach you when they decide to share them.
-- **We route straight to the source.** ModelWorks circuits are compute repos set up by the datacenter operators themselves. xrouter connects directly to the machines running the model — the price you see is the operator's own price, and any saving passes through to you.
-- **Every request is auditable.** You see which circuit served each turn, what it cost, and the tokens it billed — in a local ledger on your own disk.
-
 ## What it does
 
 Under the hood, it:
@@ -64,6 +58,12 @@ Under the hood, it:
 - **Proxies** all requests through a local HTTP server that injects your auth token — so it never appears in config files or `--print` output
 - **Appends** a `modelworks` provider and the ModelWorks x.MCP server to OpenCode without removing your existing providers or plugins
 - **Records** every circuit run to the global config home `runs/` — status, cost in credits, tokens, timing — a per-run price ledger on your own disk, so what cheaper routing and the input optimizer save is measured per run, not guessed from a vendor's aggregate dashboard (`xrouter agent history`, `xrouter wallet`)
+
+## xrouter vs OpenRouter
+
+- **They're a middleman.** OpenRouter sits between you and the providers, routes where the margin works for them, and you can't see which provider actually served you or at what real price. When a route costs less than what you're charged, the difference stays with the router — savings only reach you when they decide to share them.
+- **We route straight to the source.** ModelWorks circuits are compute repos set up by the datacenter operators themselves. xrouter connects directly to the machines running the model — the price you see is the operator's own price, and any saving passes through to you.
+- **Every request is auditable.** You see which circuit served each turn, what it cost, and the tokens it billed — in a local ledger on your own disk.
 
 ## Benchmarks
 
