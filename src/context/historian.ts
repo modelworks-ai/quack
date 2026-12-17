@@ -456,9 +456,11 @@ export async function runHistorian(
     }
 
     const usage = resolveUsage(payload);
+    const runUid = response.headers.get("x-circuit-run-uid");
     log?.(
       `historian: ${parsed.compartments.length} compartment(s) covering ` +
-        `[${slice.from}-${parsed.unprocessedFrom !== undefined ? parsed.unprocessedFrom - 1 : slice.to}]`,
+        `[${slice.from}-${parsed.unprocessedFrom !== undefined ? parsed.unprocessedFrom - 1 : slice.to}]` +
+        (runUid ? ` (run ${runUid})` : ""),
     );
 
     const result: HistorianResult = {
@@ -466,6 +468,7 @@ export async function runHistorian(
       unprocessedFrom: parsed.unprocessedFrom,
       inTokens: usage.inTokens,
       outTokens: usage.outTokens,
+      runUid: runUid ?? undefined,
     };
     return { ran: true, result };
   } catch (err) {

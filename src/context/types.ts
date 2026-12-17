@@ -50,6 +50,23 @@ export interface Compartment {
   /** Historian spend accounting. */
   historian_in_tokens: number;
   historian_out_tokens: number;
+  /**
+   * Sum of approx_tokens over the compartment's [start_seq, end_seq]
+   * raw-message range — the "before" side of the compression ratio.
+   * Absent on older compartments (records are null-tolerant).
+   */
+  source_tokens?: number;
+  /**
+   * approx_tokens of each generated tier — the "after" side of the
+   * compression ratio. Absent on older compartments.
+   */
+  tier_tokens?: Partial<Record<CompartmentTier, number>>;
+  /** Turn number the compaction trigger fired on (ops health). */
+  triggered_at_turn?: number;
+  /** When the compartment landed in the store (ops health). */
+  landed_at?: string;
+  /** The historian run's circuit-run uid, when the adaptor sent one. */
+  historian_run_uid?: string;
 }
 
 /** Per-request bookkeeping, appended to the session's `turns.jsonl`. */
@@ -103,6 +120,14 @@ export interface ContextStats {
   historian_out_tokens: number;
   sessions_purged: number;
   updated_at: string;
+  /** Ops health: historian runs that failed outright. */
+  historian_failures: number;
+  /** Ops health: compaction triggers dropped by the busy guard. */
+  triggers_dropped: number;
+  /** Compaction efficiency: raw tokens frozen into compartments. */
+  compacted_source_tokens: number;
+  /** Compaction efficiency: tokens across all generated tiers. */
+  compacted_tier_tokens: number;
 }
 
 /** The circuit the historian's own model calls route to. */
@@ -144,4 +169,25 @@ export interface HistorianResult {
   unprocessedFrom?: number;
   inTokens: number;
   outTokens: number;
+  /** The historian run's circuit-run uid, when the adaptor sent one. */
+  runUid?: string;
+}
+
+/**
+ * One upstream timing record — the append-only `upstream.jsonl` sidecar,
+ * joined to turns.jsonl by request_id. Timing only exists after the
+ * response streams, so it cannot ride on the turn record (which is
+ * written during optimize()); a sidecar keeps both files append-only.
+ */
+export interface UpstreamRecord {
+  request_id: string;
+  at: string;
+  /** Wall-clock ms from request start to the first forwarded byte. */
+  ttfb_ms: number | null;
+  /** Wall-clock ms from request start to the response stream end. */
+  total_ms: number;
+  /** `x-circuit-run-uid` response header, when the adaptor sent one. */
+  circuit_run_uid: string | null;
+  /** HTTP status the upstream returned. */
+  status: number;
 }

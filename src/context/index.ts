@@ -22,7 +22,11 @@
  * on the first recognized request and resumed across restarts by anchor.
  */
 
-import type { OptimizedRequest, RequestOptimizer } from "../types.js";
+import type {
+  OptimizedRequest,
+  RequestOptimizer,
+  UpstreamInfo,
+} from "../types.js";
 import type {
   Compartment,
   CompartmentTier,
@@ -37,6 +41,7 @@ import {
 } from "./align.js";
 import {
   anchorHash,
+  approxTokens,
   messageApproxTokens,
   messageHash,
   newRequestId,
@@ -48,8 +53,14 @@ import { bumpStats, readIndex, SessionStore } from "./store.js";
 import { historyBlockMessage, spliceWireBody } from "./compartments.js";
 import { runHistorian } from "./historian.js";
 
-/** The request optimizer plus a shutdown hook for the owning proxy. */
+/** The request optimizer plus shutdown and upstream-metric hooks. */
 export interface ContextOptimizer extends RequestOptimizer {
+  /**
+   * Record post-stream upstream metrics for a request this optimizer
+   * served (joined to the turn log by request id). Called by the proxy
+   * when the upstream response completes; fail-open, never throws.
+   */
+  noteUpstream(info: UpstreamInfo): void;
   close(): void;
 }
 
@@ -150,6 +161,7 @@ export function createContextOptimizer(
     }
     return {
       body,
+      requestId,
       inputTokensBefore: agentTokens,
       inputTokensAfter: agentTokens,
       frozenInputTokens: 0,
@@ -336,22 +348,50 @@ export function createContextOptimizer(
           .then((runOutcome) => {
             if (closed) return;
             if (!runOutcome.ran || !runOutcome.result) {
+              // Ops health: the busy guard drops a trigger while a run is
+              // in flight; upstream/bad-output are genuine failures. The
+              // no-slice / below-threshold early-outs are normal.
+              if (runOutcome.reason === "busy") {
+                bumpStats(configHome, { triggers_dropped: 1 });
+                debug("context: historian trigger dropped (busy)");
+                return;
+              }
+              if (
+                runOutcome.reason === "upstream-error" ||
+                runOutcome.reason === "bad-output"
+              ) {
+                bumpStats(configHome, { historian_failures: 1 });
+              }
               if (
                 runOutcome.reason &&
                 runOutcome.reason !== "no-slice" &&
-                runOutcome.reason !== "below-threshold" &&
-                runOutcome.reason !== "busy"
+                runOutcome.reason !== "below-threshold"
               ) {
                 debug(`context: historian ended early: ${runOutcome.reason}`);
               }
               return;
             }
-            const { compartments, inTokens, outTokens } = runOutcome.result;
+            const { compartments, inTokens, outTokens, runUid } = runOutcome.result;
             const n = compartments.length;
             const inShare = Math.floor(inTokens / Math.max(1, n));
             const outShare = Math.floor(outTokens / Math.max(1, n));
+            let sourceTotal = 0;
+            let tierTotal = 0;
             for (let i = 0; i < n; i += 1) {
               const base = compartments[i];
+              // Compaction efficiency: the "before" side is the approx
+              // tokens of the raw range this compartment replaces; the
+              // "after" side is the size of each generated tier.
+              const sourceTokens = activeStore.rawMessages
+                .filter(
+                  (m) => m.seq >= base.start_seq && m.seq <= base.end_seq,
+                )
+                .reduce((sum, m) => sum + m.approx_tokens, 0);
+              const tierTokens: Partial<Record<CompartmentTier, number>> = {};
+              for (const tier of Object.keys(base.tiers) as CompartmentTier[]) {
+                const text = base.tiers[tier];
+                if (text) tierTokens[tier] = approxTokens(text);
+              }
               const created: Compartment = {
                 ...base,
                 uid: newRequestId(),
@@ -361,13 +401,25 @@ export function createContextOptimizer(
                 // remainder rides on the last so the totals add up.
                 historian_in_tokens: i < n - 1 ? inShare : inTokens - inShare * (n - 1),
                 historian_out_tokens: i < n - 1 ? outShare : outTokens - outShare * (n - 1),
+                source_tokens: sourceTokens,
+                tier_tokens: tierTokens,
+                triggered_at_turn: turn,
+                landed_at: new Date().toISOString(),
+                historian_run_uid: runUid,
               };
               activeStore.addCompartment(created);
+              sourceTotal += sourceTokens;
+              tierTotal += Object.values(tierTokens).reduce(
+                (sum, v) => sum + (v ?? 0),
+                0,
+              );
             }
             bumpStats(configHome, {
               historian_calls: 1,
               historian_in_tokens: inTokens,
               historian_out_tokens: outTokens,
+              compacted_source_tokens: sourceTotal,
+              compacted_tier_tokens: tierTotal,
             });
             debug(
               `context: historian froze ${n} compartment(s) ` +
@@ -378,10 +430,16 @@ export function createContextOptimizer(
           })
           .catch((err) => {
             debug(`context: historian persist failed: ${(err as Error).message}`);
+            try {
+              bumpStats(configHome, { historian_failures: 1 });
+            } catch {
+              // stats are best-effort, never block the wire
+            }
           });
 
         return {
           body: wireBody,
+          requestId,
           inputTokensBefore: agentTokens,
           inputTokensAfter: wireTokens,
           frozenInputTokens: frozenTokens,
@@ -397,6 +455,7 @@ export function createContextOptimizer(
         } catch {
           return {
             body,
+            requestId,
             inputTokensBefore: 0,
             inputTokensAfter: 0,
             frozenInputTokens: 0,
@@ -404,6 +463,25 @@ export function createContextOptimizer(
             changed: false,
           };
         }
+      }
+    },
+
+    noteUpstream(info: UpstreamInfo) {
+      // Post-stream metrics ride a sidecar (joined by request id), so a
+      // missing or closed store simply means nothing to record.
+      if (closed || !store || !info.requestId) return;
+      try {
+        store.logUpstream({
+          request_id: info.requestId,
+          ttfb_ms: info.ttfbMs,
+          total_ms: info.totalMs,
+          circuit_run_uid: info.runUid,
+          status: info.status,
+        });
+      } catch (err) {
+        debug(
+          `context: upstream sidecar write failed: ${(err as Error).message}`,
+        );
       }
     },
 
