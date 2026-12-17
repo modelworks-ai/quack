@@ -7,3 +7,4 @@ dist-test/
 src/build-info.json
 .npmrc
 benchmarks/results-*.json
+.env
