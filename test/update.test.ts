@@ -243,6 +243,20 @@ test("detectInstallMethod: git checkout yields the dev hint", () => {
   }
 });
 
+test("detectInstallMethod: a repo's own dist/bin.js is dev, not curl", () => {
+  // The dev walk must win over the curl pattern: <repo>/dist/bin.js
+  // matches both, and self-updating a git checkout would clobber the
+  // repo's build output instead of printing the git pull recipe.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xrouter-dev-"));
+  fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+  try {
+    const method = detectInstallMethod(path.join(dir, "dist", "bin.js"));
+    assert.equal(method.kind, "dev");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("detectInstallMethod: missing binary path falls back to the npm hint", () => {
   const method = detectInstallMethod(undefined);
   assert.equal(method.kind, "npm");
