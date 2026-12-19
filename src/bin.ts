@@ -60,7 +60,7 @@ import { printFootnote, printTable, stripAnsi, type TableColumn } from "./ui/tab
 import { palette } from "./ui/color.js";
 import { confirm } from "./ui/confirm.js";
 import { isJsonMode, setGlobalFlags } from "./ui/mode.js";
-import { cmdUpdate, maybeNotifyUpdate } from "./update.js";
+import { cmdUpdate, offerUpdate, probeUpdateCache } from "./update.js";
 import {
   TOP_LEVEL_COMMANDS,
   scanGlobalArgv,
@@ -1958,16 +1958,22 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Newer-release notice (cache-first, at most one bounded network probe
-  // per 24h; suppressed by --json/--quiet, XROUTER_NO_UPDATE_CHECK=1, and
-  // for `update`/`--version`). After the unknown-command exit so a typo
-  // never prints a stale notice above its error.
-  await maybeNotifyUpdate(scan);
+  // Update machinery, gcloud-style: a bounded cache probe at startup
+  // (at most one network fetch per 24h, prints nothing), then the
+  // "is available" offer after the command completes so it never
+  // scrolls away under output. Interactive sessions get the context
+  // line and a y/n prompt (yes updates on the spot); piped output
+  // gets the printed recipe. Both suppressed by --json/--quiet,
+  // XROUTER_NO_UPDATE_CHECK=1, and for `update`/`--version`. After
+  // the unknown-command exit so a typo never prints a stale notice.
+  await probeUpdateCache(scan);
 
   try {
     await program.parseAsync(process.argv);
+    await offerUpdate(scan);
   } catch (err) {
     console.error(`error: ${(err as Error).message}`);
+    await offerUpdate(scan);
     process.exit(1);
   }
 }
