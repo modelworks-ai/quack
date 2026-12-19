@@ -268,18 +268,9 @@ export function detectInstallMethod(binPath: string | undefined): InstallMethod 
     };
   }
 
-  // Curl install: .../<install-root>/dist/bin.js (the installer's
-  // default is ~/.xrouter, but --target installs anywhere).
-  const segments = real.split(/\/+/);
-  if (
-    segments.length >= 3 &&
-    segments[segments.length - 1] === "bin.js" &&
-    segments[segments.length - 2] === "dist"
-  ) {
-    return { kind: "curl", installDir: dirname(dirname(real)) };
-  }
-
-  // Git checkout run via `npm link` or `node bin.js` (local dev, CI).
+  // Git checkout run via `npm link` or `node bin.js` (local dev, CI) —
+  // checked before the curl pattern below, because a repo's own
+  // <repo>/dist/bin.js matches that pattern too.
   try {
     for (let dir = dirname(real); ; dir = dirname(dir)) {
       if (existsSync(join(dir, ".git"))) {
@@ -292,7 +283,18 @@ export function detectInstallMethod(binPath: string | undefined): InstallMethod 
       if (dir === dirname(dir)) break;
     }
   } catch {
-    // Fall through to the npm hint below.
+    // Fall through to the curl pattern below.
+  }
+
+  // Curl install: .../<install-root>/dist/bin.js (the installer's
+  // default is ~/.xrouter, but --target installs anywhere).
+  const segments = real.split(/\/+/);
+  if (
+    segments.length >= 3 &&
+    segments[segments.length - 1] === "bin.js" &&
+    segments[segments.length - 2] === "dist"
+  ) {
+    return { kind: "curl", installDir: dirname(dirname(real)) };
   }
 
   return {
