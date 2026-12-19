@@ -60,6 +60,7 @@ import { printFootnote, printTable, stripAnsi, type TableColumn } from "./ui/tab
 import { palette } from "./ui/color.js";
 import { confirm } from "./ui/confirm.js";
 import { isJsonMode, setGlobalFlags } from "./ui/mode.js";
+import { cmdUpdate, maybeNotifyUpdate } from "./update.js";
 import {
   TOP_LEVEL_COMMANDS,
   scanGlobalArgv,
@@ -688,7 +689,7 @@ async function cmdAgentList(): Promise<void> {
   ]);
 
   printFootnote(
-    "These agents are built into xrouter; new agents appear automatically when you update xrouter.",
+    "These agents are built into xrouter; new agents appear automatically when you update xrouter — run `xrouter update`.",
   );
 }
 
@@ -1890,6 +1891,17 @@ function buildCli(): Command {
     await cmdXrouter(opts);
   });
 
+  program
+    .command("update")
+    .description(
+      "Update xrouter to the latest GitHub release (curl installs) or " +
+        "print the matching update command for your install method",
+    )
+    .option("--check", "Only report the latest release; install nothing")
+    .action(async (opts: { check?: boolean }) => {
+      await cmdUpdate(opts);
+    });
+
   return program;
 }
 
@@ -1945,6 +1957,12 @@ async function main(): Promise<void> {
     console.error("Run `xrouter --help` to see the available commands.");
     process.exit(1);
   }
+
+  // Newer-release notice (cache-first, at most one bounded network probe
+  // per 24h; suppressed by --json/--quiet, XROUTER_NO_UPDATE_CHECK=1, and
+  // for `update`/`--version`). After the unknown-command exit so a typo
+  // never prints a stale notice above its error.
+  await maybeNotifyUpdate(scan);
 
   try {
     await program.parseAsync(process.argv);

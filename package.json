@@ -1,6 +1,6 @@
 {
   "name": "@modelworks/xrouter",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "Route direct to high-performance datacenters via ModelWorks. OAuth login, family routing, local auth-injecting proxy, bundled model catalog, and run history.",
   "type": "module",
   "bin": {
@@ -42,11 +42,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/modelworks-ai/xrouter.git"
+    "url": "git+https://github.com/x-route/xrouter.git"
   },
-  "homepage": "https://github.com/modelworks-ai/xrouter",
+  "homepage": "https://github.com/x-route/xrouter",
   "bugs": {
-    "url": "https://github.com/modelworks-ai/xrouter/issues"
+    "url": "https://github.com/x-route/xrouter/issues"
   },
   "dependencies": {
     "@llmtrim/js": "^0.13.4",

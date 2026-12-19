@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const GITHUB_REPO = "modelworks-ai/xrouter";
+const GITHUB_REPO = "x-route/xrouter";
 
 const dryRun = process.argv.includes("--dry-run");
 
@@ -154,13 +154,13 @@ const notes = [
   "Install:",
   "",
   "```bash",
-  "curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash",
+  "curl -fsSL https://raw.githubusercontent.com/x-route/xrouter/main/install/install.sh | bash",
   "```",
   "",
   "Pinned install:",
   "",
   "```bash",
-  `curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash -s -- -v ${version}`,
+  `curl -fsSL https://raw.githubusercontent.com/x-route/xrouter/main/install/install.sh | bash -s -- -v ${version}`,
   "```",
 ].join("\n");
 

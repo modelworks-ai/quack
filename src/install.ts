@@ -268,7 +268,7 @@ elif [ -x "$XROUTER_HOME/node/node" ]; then
   NODE_BIN="$XROUTER_HOME/node/node"
 else
   echo "xrouter: Node 18+ not found. Reinstall:" >&2
-  echo "  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/x-route/xrouter/main/install/install.sh | bash" >&2
   exit 1
 fi
 exec "$NODE_BIN" "$XROUTER_HOME/dist/bin.js" "$@"
@@ -324,7 +324,7 @@ function printSummary(
     );
   }
   console.log("");
-  console.log(`  ${C.dim}Docs: https://github.com/modelworks-ai/xrouter${C.reset}`);
+  console.log(`  ${C.dim}Docs: https://github.com/x-route/xrouter${C.reset}`);
   console.log("");
 }
 
