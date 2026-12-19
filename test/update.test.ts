@@ -1,6 +1,6 @@
 /**
- * Tests for update.ts: version comparison, the throttled startup
- * notice, install-method detection, and the verified tarball swap.
+ * Tests for update.ts: version comparison, the throttled cache probe
+ * and exit nag, install-method detection, and the verified tarball swap.
  *
  * @module
  */
@@ -18,7 +18,9 @@ import {
   compareVersions,
   detectInstallMethod,
   fetchLatestVersion,
-  maybeNotifyUpdate,
+  offerUpdate,
+  printUpdateNotice,
+  probeUpdateCache,
   recordLastUpdateCheck,
   sha256Hex,
   shouldProbeNow,
@@ -26,11 +28,12 @@ import {
   updateNotice,
 } from "../src/update.js";
 import { mockFetch, withXrouterConfigHome } from "./helpers.js";
+import buildInfo from "../src/build-info.json" with { type: "json" };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Capture process.stderr writes for the duration of `fn`. */
-async function captureStderr(fn: () => Promise<void>): Promise<string> {
+async function captureStderr(fn: () => void | Promise<void>): Promise<string> {
   const chunks: string[] = [];
   const original = process.stderr.write;
   process.stderr.write = ((chunk: unknown) => {
@@ -46,22 +49,20 @@ async function captureStderr(fn: () => Promise<void>): Promise<string> {
 }
 
 /** Set an env var for one test and restore it afterwards. */
-function withEnv(
+async function withEnv(
   name: string,
   value: string | undefined,
   fn: () => Promise<void> | void,
-): () => Promise<void> {
+): Promise<void> {
   const prev = process.env[name];
   if (value === undefined) delete process.env[name];
   else process.env[name] = value;
-  return async () => {
-    try {
-      await fn();
-    } finally {
-      if (prev === undefined) delete process.env[name];
-      else process.env[name] = prev;
-    }
-  };
+  try {
+    await fn();
+  } finally {
+    if (prev === undefined) delete process.env[name];
+    else process.env[name] = prev;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -263,20 +264,19 @@ test("detectInstallMethod: missing binary path falls back to the npm hint", () =
 });
 
 // ---------------------------------------------------------------------------
-// startup notice orchestration
+// update probe + exit nag orchestration
 // ---------------------------------------------------------------------------
 
-test("maybeNotifyUpdate: fresh cache prints the notice without fetching", async () => {
+test("probeUpdateCache: fresh cache does not fetch and prints nothing", async () => {
   const { cleanup: home } = withXrouterConfigHome(undefined, {
     update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
   });
   const { calls, cleanup } = mockFetch({});
   try {
     const out = await captureStderr(() =>
-      maybeNotifyUpdate({ json: false, quiet: false, firstPositional: "models" }),
+      probeUpdateCache({ json: false, quiet: false, firstPositional: "models" }),
     );
-    assert.match(out, /9\.9\.9/);
-    assert.match(out, /xrouter update/);
+    assert.equal(out, "");
     assert.equal(calls.length, 0); // fresh cache: no network
   } finally {
     cleanup();
@@ -284,16 +284,16 @@ test("maybeNotifyUpdate: fresh cache prints the notice without fetching", async 
   }
 });
 
-test("maybeNotifyUpdate: stale cache fetches, records, and notifies on newer", async () => {
+test("probeUpdateCache: stale cache fetches and records without printing", async () => {
   const { dir, cleanup: home } = withXrouterConfigHome();
   const { cleanup } = mockFetch({
     "GET /repos/x-route/xrouter/releases/latest": { json: { tag_name: "v9.9.9" } },
   });
   try {
     const out = await captureStderr(() =>
-      maybeNotifyUpdate({ json: false, quiet: false, firstPositional: null }),
+      probeUpdateCache({ json: false, quiet: false, firstPositional: null }),
     );
-    assert.match(out, /9\.9\.9/);
+    assert.equal(out, "");
     const state = JSON.parse(
       fs.readFileSync(path.join(dir, "state.json"), "utf8"),
     );
@@ -305,32 +305,12 @@ test("maybeNotifyUpdate: stale cache fetches, records, and notifies on newer", a
   }
 });
 
-test("maybeNotifyUpdate: same version records the cache but stays quiet", async () => {
-  const { dir, cleanup: home } = withXrouterConfigHome();
-  const { cleanup } = mockFetch({
-    "GET /repos/x-route/xrouter/releases/latest": { json: { tag_name: "v0.0.1" } },
-  });
-  try {
-    const out = await captureStderr(() =>
-      maybeNotifyUpdate({ json: false, quiet: false, firstPositional: null }),
-    );
-    assert.equal(out, "");
-    const state = JSON.parse(
-      fs.readFileSync(path.join(dir, "state.json"), "utf8"),
-    );
-    assert.equal(state.update_check.latest_version, "0.0.1");
-  } finally {
-    cleanup();
-    home();
-  }
-});
-
-test("maybeNotifyUpdate: network failure is swallowed, cache untouched", async () => {
+test("probeUpdateCache: network failure is swallowed, cache untouched", async () => {
   const { dir, cleanup: home } = withXrouterConfigHome();
   const { cleanup } = mockFetch({}); // no routes: every fetch throws
   try {
     const out = await captureStderr(() =>
-      maybeNotifyUpdate({ json: false, quiet: false, firstPositional: null }),
+      probeUpdateCache({ json: false, quiet: false, firstPositional: null }),
     );
     assert.equal(out, "");
     assert.equal(fs.existsSync(path.join(dir, "state.json")), false);
@@ -340,41 +320,255 @@ test("maybeNotifyUpdate: network failure is swallowed, cache untouched", async (
   }
 });
 
-test("maybeNotifyUpdate: XROUTER_NO_UPDATE_CHECK=1 suppresses everything", async () => {
-  const { cleanup: home } = withXrouterConfigHome(undefined, {
-    update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
-  });
+test("probeUpdateCache: XROUTER_NO_UPDATE_CHECK=1 suppresses the probe", async () => {
+  const { cleanup: home } = withXrouterConfigHome();
   const { calls, cleanup } = mockFetch({});
-  const run = withEnv("XROUTER_NO_UPDATE_CHECK", "1", async () => {
-    const out = await captureStderr(() =>
-      maybeNotifyUpdate({ json: false, quiet: false, firstPositional: null }),
-    );
-    assert.equal(out, "");
-    assert.equal(calls.length, 0);
-  });
   try {
-    await run();
+    await withEnv("XROUTER_NO_UPDATE_CHECK", "1", async () => {
+      await captureStderr(() =>
+        probeUpdateCache({ json: false, quiet: false, firstPositional: null }),
+      );
+      assert.equal(calls.length, 0);
+    });
   } finally {
     cleanup();
     home();
   }
 });
 
-test("maybeNotifyUpdate: --json and the update command suppress the notice", async () => {
+test("printUpdateNotice: prints the gcloud-style block for a known newer release", async () => {
   const { cleanup: home } = withXrouterConfigHome(undefined, {
     update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
   });
   const { calls, cleanup } = mockFetch({});
   try {
+    const out = await captureStderr(() =>
+      printUpdateNotice({ json: false, quiet: false, firstPositional: "models" }),
+    );
+    assert.ok(out.startsWith("\n"), "separated from the command's output");
+    assert.match(out, /A new version of xrouter is available: 9\.9\.9/);
+    assert.match(out, /To update, run:/);
+    assert.match(out, /\$ xrouter update/);
+    assert.equal(calls.length, 0); // cache-only: the nag never fetches
+  } finally {
+    cleanup();
+    home();
+  }
+});
+
+test("printUpdateNotice: quiet when up to date or cache-less", async () => {
+  const { cleanup: home } = withXrouterConfigHome(undefined, {
+    update_check: { last_check_ms: Date.now(), latest_version: "0.0.1" },
+  });
+  try {
+    const out = await captureStderr(() =>
+      printUpdateNotice({ json: false, quiet: false, firstPositional: null }),
+    );
+    assert.equal(out, "");
+  } finally {
+    home();
+  }
+});
+
+test("printUpdateNotice: --json, --quiet, update, and the env var all suppress", async () => {
+  const { calls, cleanup } = mockFetch({});
+  const { cleanup: home } = withXrouterConfigHome(undefined, {
+    update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
+  });
+  try {
     const outJson = await captureStderr(() =>
-      maybeNotifyUpdate({ json: true, quiet: false, firstPositional: null }),
+      printUpdateNotice({ json: true, quiet: false, firstPositional: null }),
+    );
+    const outQuiet = await captureStderr(() =>
+      printUpdateNotice({ json: false, quiet: true, firstPositional: null }),
     );
     const outUpdate = await captureStderr(() =>
-      maybeNotifyUpdate({ json: false, quiet: false, firstPositional: "update" }),
+      printUpdateNotice({ json: false, quiet: false, firstPositional: "update" }),
     );
+    let outEnv = "unset";
+    await withEnv("XROUTER_NO_UPDATE_CHECK", "1", async () => {
+      outEnv = await captureStderr(() =>
+        printUpdateNotice({ json: false, quiet: false, firstPositional: null }),
+      );
+    });
     assert.equal(outJson, "");
+    assert.equal(outQuiet, "");
     assert.equal(outUpdate, "");
+    assert.equal(outEnv, "");
     assert.equal(calls.length, 0);
+  } finally {
+    cleanup();
+    home();
+  }
+});
+
+test("probe + print: a stale probe's discovery nags at exit", async () => {
+  const { dir, cleanup: home } = withXrouterConfigHome();
+  const { cleanup } = mockFetch({
+    "GET /repos/x-route/xrouter/releases/latest": { json: { tag_name: "v9.9.9" } },
+  });
+  try {
+    const scan = { json: false, quiet: false, firstPositional: "models" };
+    const probeOut = await captureStderr(() => probeUpdateCache(scan));
+    const printOut = await captureStderr(() => printUpdateNotice(scan));
+    assert.equal(probeOut, ""); // startup probes quietly
+    assert.match(printOut, /9\.9\.9/); // the discovery nags at exit
+    assert.match(printOut, /xrouter update/);
+    const state = JSON.parse(
+      fs.readFileSync(path.join(dir, "state.json"), "utf8"),
+    );
+    assert.equal(state.update_check.latest_version, "9.9.9");
+  } finally {
+    cleanup();
+    home();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// exit-time interactive offer
+// ---------------------------------------------------------------------------
+
+test("offerUpdate: non-interactive sessions get the printed block, never a prompt", async () => {
+  const { cleanup: home } = withXrouterConfigHome(undefined, {
+    update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
+  });
+  const { cleanup } = mockFetch({});
+  let asked = 0;
+  try {
+    const out = await captureStderr(() =>
+      offerUpdate(
+        { json: false, quiet: false, firstPositional: "models" },
+        {
+          interactive: false,
+          ask: async () => {
+            asked++;
+            return true;
+          },
+        },
+      ),
+    );
+    assert.match(out, /9\.9\.9/); // names the newer release
+    assert.match(out, /you are on/); // the context the user asked for
+    assert.match(out, /xrouter update/); // the recipe
+    assert.equal(asked, 0); // piped output is never prompted
+  } finally {
+    cleanup();
+    home();
+  }
+});
+
+test("offerUpdate: yes runs the update flow, no leaves a hint and nags on", async () => {
+  const { cleanup: home } = withXrouterConfigHome(undefined, {
+    update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
+  });
+  const { cleanup } = mockFetch({});
+  try {
+    // Declined: hint printed, update not run.
+    let accepted = 0;
+    let out = await captureStderr(() =>
+      offerUpdate(
+        { json: false, quiet: false, firstPositional: "models" },
+        {
+          interactive: true,
+          ask: async () => false,
+          onAccept: async () => {
+            accepted++;
+          },
+        },
+      ),
+    );
+    assert.match(out, /9\.9\.9/); // context line before the prompt
+    assert.match(out, /you are on/); // "you are on <current>"
+    assert.match(out, /xrouter update/); // the "any time with" hint
+    assert.equal(accepted, 0); // no means no
+
+    // Accepted: the update flow runs (cmdUpdate in production).
+    out = await captureStderr(() =>
+      offerUpdate(
+        { json: false, quiet: false, firstPositional: "models" },
+        {
+          interactive: true,
+          ask: async () => true,
+          onAccept: async () => {
+            accepted++;
+          },
+        },
+      ),
+    );
+    assert.equal(accepted, 1);
+  } finally {
+    cleanup();
+    home();
+  }
+});
+
+test("offerUpdate: an onAccept throw is reported, never escapes", async () => {
+  const { cleanup: home } = withXrouterConfigHome(undefined, {
+    update_check: { last_check_ms: Date.now(), latest_version: "9.9.9" },
+  });
+  const { cleanup } = mockFetch({});
+  try {
+    const out = await captureStderr(() =>
+      offerUpdate(
+        { json: false, quiet: false, firstPositional: "models" },
+        {
+          interactive: true,
+          ask: async () => true,
+          onAccept: async () => {
+            throw new Error("download interrupted");
+          },
+        },
+      ),
+    );
+    assert.match(out, /Update failed: download interrupted/);
+    assert.match(out, /xrouter update/); // points at the retry command
+  } finally {
+    cleanup();
+    home();
+  }
+});
+
+test("offerUpdate: suppressed and up-to-date runs stay silent, never prompting", async () => {
+  // Up to date: the cache names the running version — no offer.
+  const { cleanup: home } = withXrouterConfigHome(undefined, {
+    update_check: { last_check_ms: Date.now(), latest_version: buildInfo.version },
+  });
+  const { cleanup } = mockFetch({});
+  try {
+    // `update` itself never offers (avoid the absurd "update? y/n"
+    // after the command that updates).
+    let asked = 0;
+    const ask = async () => {
+      asked++;
+      return true;
+    };
+    let out = await captureStderr(() =>
+      offerUpdate(
+        { json: false, quiet: false, firstPositional: "update" },
+        { interactive: true, ask },
+      ),
+    );
+    assert.equal(out, "");
+    assert.equal(asked, 0);
+
+    out = await captureStderr(() =>
+      offerUpdate(
+        { json: true, quiet: false, firstPositional: "models" },
+        { interactive: true, ask },
+      ),
+    );
+    assert.equal(out, "");
+
+    await withEnv("XROUTER_NO_UPDATE_CHECK", "1", async () => {
+      out = await captureStderr(() =>
+        offerUpdate(
+          { json: false, quiet: false, firstPositional: "models" },
+          { interactive: true, ask },
+        ),
+      );
+    });
+    assert.equal(out, "");
+    assert.equal(asked, 0); // suppression skips before the prompt
   } finally {
     cleanup();
     home();

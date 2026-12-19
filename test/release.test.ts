@@ -45,6 +45,7 @@ function runCli(args: string[]): { stdout: string; stderr: string; status: numbe
   const proc = spawnSync(process.execPath, [binPath, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, XROUTER_NO_UPDATE_CHECK: "1" },
   });
   // Trim so anchored regexes don't fight the trailing newline.
   return { stdout: (proc.stdout ?? "").trim(), stderr: (proc.stderr ?? "").trim(), status: proc.status };

@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { palette } from "./ui/color.js";
+import { confirm } from "./ui/confirm.js";
 import buildInfo from "./build-info.json" with { type: "json" };
 import { GITHUB_REPO } from "./constants.js";
 import { readState, writeState } from "./project.js";
@@ -107,13 +108,17 @@ export function shouldProbeNow(state: XrouterState, nowMs: number): boolean {
   return nowMs - check.last_check_ms >= CHECK_INTERVAL_MS;
 }
 
-/** Formatted one-line dim notice for a newer release. */
-function noticeLine(version: string): string {
+/** Formatted dim notice block for a newer release (gcloud-style). */
+function noticeBlock(latest: string, current: string): string {
   const C = palette(process.stderr);
-  return `${C.dim}xrouter ${version} available — run 'xrouter update'${C.reset}`;
+  return [
+    `${C.dim}A new version of xrouter is available: ${latest} (you are on ${current}).${C.reset}`,
+    `${C.dim}To update, run:${C.reset}`,
+    `${C.dim}  $ xrouter update${C.reset}`,
+  ].join("\n");
 }
 
-/** One-line dim notice when a newer release is already known. */
+/** The notice block when a newer release is already known, else null. */
 export function updateNotice(
   state: XrouterState,
   currentVersion: string,
@@ -121,7 +126,7 @@ export function updateNotice(
   const check = state.update_check;
   if (!check || !check.latest_version) return null;
   if (compareVersions(check.latest_version, currentVersion) <= 0) return null;
-  return noticeLine(check.latest_version);
+  return noticeBlock(check.latest_version, currentVersion);
 }
 
 /**
@@ -149,21 +154,31 @@ export function recordLastUpdateCheck(
   }
 }
 
+/** Whether the update probe/notice is off for this invocation. */
+function updateSuppressed(scan: {
+  json: boolean;
+  quiet: boolean;
+  firstPositional: string | null;
+}): boolean {
+  if (process.env.XROUTER_NO_UPDATE_CHECK === "1") return true;
+  if (scan.json || scan.quiet) return true;
+  if (scan.firstPositional === "update") return true;
+  if (process.argv.includes("--version") || process.argv.includes("-v")) return true;
+  return false;
+}
+
 /**
- * Startup update check: print a dim notice when the cache already
- * knows of a newer release, then refresh the cache when the 24h
- * window has lapsed — awaited with a short budget so the process
- * never lingers on a pending fetch. Never throws.
+ * Startup probe: refresh the update cache when the 24h window has
+ * lapsed — awaited with a short budget so the process never lingers
+ * on a pending fetch. Prints nothing; the nag happens at exit. Never
+ * throws.
  */
-export async function maybeNotifyUpdate(scan: {
+export async function probeUpdateCache(scan: {
   json: boolean;
   quiet: boolean;
   firstPositional: string | null;
 }): Promise<void> {
-  if (process.env.XROUTER_NO_UPDATE_CHECK === "1") return;
-  if (scan.json || scan.quiet) return;
-  if (scan.firstPositional === "update") return;
-  if (process.argv.includes("--version") || process.argv.includes("-v")) return;
+  if (updateSuppressed(scan)) return;
 
   let state: XrouterState;
   try {
@@ -172,24 +187,111 @@ export async function maybeNotifyUpdate(scan: {
     state = {};
   }
 
-  const cached = updateNotice(state, VERSION);
-  if (cached) {
-    process.stderr.write(`${cached}\n`);
-  }
-
   if (!shouldProbeNow(state, Date.now())) return;
 
   // Bounded refresh: a fast GitHub response updates the cache for the
-  // next run; a slow one is aborted so this command's exit is not
+  // exit notice; a slow one is aborted so this command's exit is not
   // delayed. Offline and throttled errors are swallowed either way.
   try {
     const latest = await fetchLatestVersion(NOTIFY_BUDGET_MS);
     recordLastUpdateCheck(latest, Date.now());
-    if (!cached && compareVersions(latest, VERSION) > 0) {
-      process.stderr.write(`${noticeLine(latest)}\n`);
-    }
   } catch {
     // Offline or throttled: keep the old cache; the next run retries.
+  }
+}
+
+/**
+ * Exit nag (gcloud-style): after every command completes, print the
+ * update notice when the cache knows of a newer release — the network
+ * check is throttled to once per 24h, but the nag repeats on every
+ * invocation until the user updates. Suppressed by --json/--quiet,
+ * XROUTER_NO_UPDATE_CHECK=1, and for `update`/`--version`. Never
+ * throws.
+ */
+export function printUpdateNotice(scan: {
+  json: boolean;
+  quiet: boolean;
+  firstPositional: string | null;
+}): void {
+  if (updateSuppressed(scan)) return;
+
+  let state: XrouterState;
+  try {
+    state = readState();
+  } catch {
+    state = {};
+  }
+
+  const notice = updateNotice(state, VERSION);
+  if (notice) {
+    // Leading newline: separate the nag from command output (or the
+    // restored prompt after quitting an interactive session).
+    process.stderr.write(`\n${notice}\n`);
+  }
+}
+
+/**
+ * Exit offer: the update nag with context, plus an interactive
+ * yes/no prompt when stderr is a TTY — "a new version is available,
+ * you are on X, update now?" Answering yes runs `xrouter update`
+ * in place (curl installs self-update immediately; npm/dev prints
+ * their recipe). Answering no keeps the nag coming on every run.
+ * Non-interactive sessions (piped output, CI, tests) get the plain
+ * printed block instead of a prompt, so nothing ever blocks. Never
+ * throws.
+ */
+export async function offerUpdate(
+  scan: {
+    json: boolean;
+    quiet: boolean;
+    firstPositional: string | null;
+  },
+  opts: {
+    /** Prompt instead of printing; defaults to "stderr is a TTY". */
+    interactive?: boolean;
+    /** The y/n ask; defaults to the shared confirm() helper. */
+    ask?: (question: string) => Promise<boolean>;
+    /** What a "yes" runs; defaults to the `xrouter update` flow. */
+    onAccept?: () => Promise<void>;
+  } = {},
+): Promise<void> {
+  if (updateSuppressed(scan)) return;
+
+  let state: XrouterState;
+  try {
+    state = readState();
+  } catch {
+    state = {};
+  }
+  const check = state.update_check;
+  if (!check || !check.latest_version) return;
+  if (compareVersions(check.latest_version, VERSION) <= 0) return;
+
+  const interactive = opts.interactive ?? (process.stderr.isTTY ?? false);
+  if (!interactive) {
+    printUpdateNotice(scan);
+    return;
+  }
+
+  const C = palette(process.stderr);
+  process.stderr.write(
+    `\n${C.dim}A new version of xrouter is available: ${check.latest_version} (you are on ${VERSION}).${C.reset}\n`,
+  );
+  const ask = opts.ask ?? confirm;
+  const go = await ask(`Update to ${check.latest_version} now?`);
+  if (!go) {
+    process.stderr.write(
+      `${C.dim}You can update any time with \`xrouter update\`.${C.reset}\n`,
+    );
+    return;
+  }
+  try {
+    const onAccept = opts.onAccept ?? (() => cmdUpdate({}));
+    await onAccept();
+  } catch (err) {
+    process.stderr.write(
+      `${C.dim}Update failed: ${(err as Error).message} — retry with \`xrouter update\`.${C.reset}\n`,
+    );
   }
 }
 
