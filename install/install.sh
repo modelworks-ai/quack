@@ -10,7 +10,7 @@
 # verified against the published SHA256 before extraction.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/x-route/xrouter/main/install/install.sh | bash
 #
 # Options:
 #   -v, --version <version>   Install a specific version
@@ -26,7 +26,7 @@
 set -euo pipefail
 
 APP=xrouter
-GITHUB_REPO="modelworks-ai/xrouter"
+GITHUB_REPO="x-route/xrouter"
 INSTALL_DIR="$HOME/.xrouter"
 NODE_DIR="$INSTALL_DIR/node"
 
@@ -95,7 +95,7 @@ usage() {
 xrouter Installer
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/modelworks-ai/xrouter/main/install/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/x-route/xrouter/main/install/install.sh | bash
 
 Options:
   -v, --version <version>   Install a specific version (e.g., 0.1.0)

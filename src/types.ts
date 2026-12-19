@@ -216,6 +216,14 @@ export interface XrouterState {
    * from "never asked", so re-login doesn't re-prompt.
    */
   onboarded_model?: boolean;
+  /**
+   * Startup update-check cache: the latest release version seen and
+   * when it was last checked (at most once per 24h).
+   */
+  update_check?: {
+    last_check_ms: number;
+    latest_version: string;
+  };
 }
 
 // ---------------------------------------------------------------------------

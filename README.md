@@ -16,7 +16,7 @@ xrouter connects [ModelWorks](https://modelworks.ai) circuits to AI coding agent
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/modelworks-ai/quack/main/install/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/x-route/xrouter/main/install/install.sh | bash
 ```
 
 Downloads xrouter to `~/.xrouter/`. If Node 18+ isn't installed, the script automatically downloads a bundled Node binary.
